@@ -1,5 +1,5 @@
 #
-# This is the makefile for installing PERMON <http://permon.it4i.cz/>.
+# This is the makefile for installing PERMON <https://permon.vsb.cz/>.
 #
 
 ALL: permon-all
