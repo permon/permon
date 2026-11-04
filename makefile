@@ -16,3 +16,7 @@ cleanbin:
 	-@${RM} ${PERMON_DIR}/${PETSC_ARCH}/bin/*
 
 clean:: allclean
+
+# redirects for gmakefile targets from older version of gmake
+% :
+	+@$(OMAKE) -f gmakefile --no-print-directory $@

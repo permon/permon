@@ -393,8 +393,3 @@ help-test:
 	-@echo '    ${OMAKE} $${PETSC_ARCH}/tests/tutorials/ex1'
 	-@echo "  or make the test with NO_RM=1"
 	-@echo
-
-help-targets:
-	-@echo "All makefile targets and their dependencies:"
-	-@grep ^[a-z] ${makefile} | grep : | grep -v =
-	-@echo
