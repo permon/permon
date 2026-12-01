@@ -1,0 +1,3 @@
+# Preconditioners (PC)
+
+PERMON preconditioner extensions, such as `PCDUAL`.

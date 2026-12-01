@@ -49,4 +49,5 @@ index.html
 /lib/permon/conf/files
 /obj/
 /tests/
+/permon-doc-env/
 /env*

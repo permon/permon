@@ -1,6 +1,7 @@
 
 ALL: lib
 
+MANSEC   = KSP
 SOURCEH  = ../../include/permonksp.h
 DIRS     = interface impls
 LOCDIR   = src/ksp/

@@ -1,0 +1,3 @@
+# QP Projector Factory (QPPF)
+
+`QPPF` creates projectors onto the nullspace and/or onto the transpose of the image of a specified `Mat`.

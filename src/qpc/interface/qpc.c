@@ -8,6 +8,8 @@ QPCCreate - create qpc instance
 Parameters:
 + comm - MPI comm
 - qpc_out - pointer to created QPC
+
+Level: beginner
 @*/
 PetscErrorCode QPCCreate(MPI_Comm comm, QPC *qpc_new)
 {
@@ -184,6 +186,8 @@ QPCDestroy - destroy qpc instance
 
 Parameters:
 . qpc_out - pointer of QPC to destroy
+
+Level: beginner
 @*/
 PetscErrorCode QPCDestroy(QPC *qpc)
 {
@@ -210,6 +214,8 @@ QPCSetType - set type of constraint
 Parameters:
 + qpc - instance of QPC
 - type - type of constraint
+
+Level: beginner
 @*/
 PetscErrorCode QPCSetType(QPC qpc, const QPCType type)
 {
@@ -245,6 +251,8 @@ QPCGetType - get the type of the constraint
 Parameters:
 + qpc - QPC
 - type - pointer of returning type
+
+Level: beginner
 @*/
 PetscErrorCode QPCGetType(QPC qpc, const QPCType *type)
 {
@@ -284,6 +292,8 @@ QPCGetBlockSize - get the number of constrained unknowns by each constraint, dep
 Parameters:
 + qpc - QPC instance
 - bs - pointer to returning block size
+
+Level: intermediate
 @*/
 PetscErrorCode QPCGetBlockSize(QPC qpc, PetscInt *bs)
 {
@@ -300,6 +310,8 @@ QPCIsLinear - returns the boolean function of linear property of the QPC type; t
 Parameters:
 + qpc - QPC instance
 - linear - return value
+
+Level: intermediate
 @*/
 PetscErrorCode QPCIsLinear(QPC qpc, PetscBool *linear)
 {
@@ -321,6 +333,8 @@ QPCIsSubsymmetric - returns the boolean function of subsymmetricity property of 
 Parameters:
 + qpc - QPC instance
 - subsym - return value
+
+Level: intermediate
 @*/
 PetscErrorCode QPCIsSubsymmetric(QPC qpc, PetscBool *subsym)
 {
@@ -342,6 +356,8 @@ QPCGetNumberOfConstraints - get the number of constraints
 Parameters:
 + qpc - QPC instance
 - num - pointer to returning number
+
+Level: intermediate
 @*/
 PetscErrorCode QPCGetNumberOfConstraints(QPC qpc, PetscInt *num)
 {
@@ -360,6 +376,8 @@ Parameters:
 + qpc - QPC instance
 . x - vector of variables
 - hx - pointer to returning values hx = h(x)
+
+Level: developer
 @*/
 PetscErrorCode QPCGetConstraintFunction(QPC qpc, Vec x, Vec *hx)
 {
@@ -395,6 +413,8 @@ QPCRestoreConstraintFunction - restore function values, has to be called after Q
 Parameters:
 + qpc - QPC instance
 - hx - pointer to returning values
+
+Level: developer
 @*/
 PetscErrorCode QPCRestoreConstraintFunction(QPC qpc, Vec x, Vec *hx)
 {
@@ -457,6 +477,8 @@ Parameters:
 + qpc - QPC instance
 . x - vector of variables
 - Px - vector, if NULL then projecting qpc->x
+
+Level: developer
 @*/
 PetscErrorCode QPCProject(QPC qpc, Vec x, Vec Px)
 {
@@ -492,6 +514,8 @@ Parameters:
 + qpc - QPC instance
 . d - minus value of direction
 - alpha - pointer to return value
+
+Level: developer
 @*/
 PetscErrorCode QPCFeas(QPC qpc, Vec x, Vec d, PetscReal *alpha)
 {
@@ -527,6 +551,8 @@ Parameters:
 . g  - gradient
 . gf - free gradient
 - gc - chopped gradient
+
+Level: developer
 @*/
 PetscErrorCode QPCGrads(QPC qpc, Vec x, Vec g, Vec gf, Vec gc)
 {
@@ -574,6 +600,8 @@ PetscErrorCode QPCGrads(QPC qpc, Vec x, Vec g, Vec gf, Vec gc)
 
   Output Parameters:
   . gr  -  reduced free gradient
+
+  Level: developer
 @*/
 PetscErrorCode QPCGradReduced(QPC qpc, Vec x, Vec gf, PetscReal alpha, Vec gr)
 {

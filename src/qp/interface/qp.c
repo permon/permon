@@ -2353,7 +2353,7 @@ static PetscErrorCode QPSetFromOptions_Private(QP qp)
 .  qp - the QP context
 
    Options Database Keys:
-.  -qp_view            - view information about QP
++  -qp_view            - view information about QP
 .  -qp_chain_view      - view information about all QPs in the chain
 .  -qp_chain_view_kkt  - view how well are satisfied KKT conditions for each QP in the chain
 -  -qp_chain_view_qppf - view information about all QPPFs in the chain

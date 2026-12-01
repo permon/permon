@@ -1,0 +1,5 @@
+# Quadratic Programming Problems (QP)
+
+`QP` objects represent quadratic programming problems and transformations (including FETI and Total FETI domain decomposition).
+
+<A HREF="PETSC_DOC_OUT_ROOT_PLACEHOLDER/src/tutorials/index.html">Examples</A><BR>

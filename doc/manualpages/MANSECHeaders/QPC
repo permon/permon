@@ -1,0 +1,3 @@
+# Quadratic Programming Constraints (QPC)
+
+`QPC` objects represent constraints in quadratic programming problems, such as box constraints.

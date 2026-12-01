@@ -8,7 +8,7 @@ LOCDIR      = src/tutorials/feti
 EXAMPLESC   = ex1.c ex71.c
 EXAMPLECH   =
 EXAMPLESF   =
-MANSEC      =
+MANSEC      = QP
 
 include ${PERMON_DIR}/lib/permon/conf/permon_base
 include ${PERMON_DIR}/lib/permon/conf/permon_test

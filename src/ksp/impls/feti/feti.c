@@ -73,8 +73,8 @@ static PetscErrorCode KSPFETISetUp(KSP ksp)
   feti->b = ksp->vec_rhs;
   PetscCall(QPSetRhs(feti->qp, feti->b));
   PetscCall(QPSetInitialVector(feti->qp, feti->x));
-  /*PetscCall(QPSetInitialVector(feti->qp,ksp->vec_sol));
-  PetscCall(QPSetRhs(feti->qp,ksp->vec_rhs));*/
+  /* PetscCall(QPSetInitialVector(feti->qp,ksp->vec_sol));
+  PetscCall(QPSetRhs(feti->qp,ksp->vec_rhs)); */
   PetscCall(QPTMatISToBlockDiag(feti->qp));
   /* FETI chain needs blockDiag */
   PetscCall(QPGetChild(feti->qp, &feti->qp));

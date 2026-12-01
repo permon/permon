@@ -516,6 +516,8 @@ Parameters:
 . lb - the vector with lower bounds values
 . ub - the vector with upper bounds values
 - qpc_out - pointer to QPC
+
+Level: intermediate
 @*/
 PetscErrorCode QPCCreateBox(MPI_Comm comm, IS is, Vec lb, Vec ub, QPC *qpc_out)
 {

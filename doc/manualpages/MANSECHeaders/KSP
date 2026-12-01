@@ -1,0 +1,3 @@
+# Linear Solvers and Krylov Methods (KSP)
+
+PERMON extensions to PETSc `KSP`, including the `KSPFETI` solver interface.

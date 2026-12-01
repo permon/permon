@@ -1,0 +1,3 @@
+# Matrix Operations (Mat)
+
+PERMON matrix types and operations (such as `MATINV`, `MATBLOCKDIAG`, `MATGLUING`, `MATEXTENSION`, regularization, and orthonormalization).

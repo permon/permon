@@ -1,7 +1,7 @@
 # -*- mode: makefile-gmake -*-
 
 # Account for PETSc prefix installation (empty/unset PETSC_ARCH)
--PETSCCONFIGDIR ?= $(if $(PETSC_ARCH), $(PETSC_DIR)/config, $(PETSC_DIR)/share/petsc/examples/config)
+PETSCCONFIGDIR ?= $(if $(PETSC_ARCH), $(PETSC_DIR)/config, $(PETSC_DIR)/share/petsc/examples/config)
 
 .SUFFIXES: ${SUFFIXES} .PETSc .C .cc .cpp .cxx .r .rm .so .html .ad .m .tex .make .fig .svg .eps .pdf .jpg .png .dvi .ps .fiat .cu
 
@@ -336,6 +336,9 @@ help-nontest:
 	-@echo "   reconfigure - delete libraries and Fortran module files and run the previously run configure again"
 	-@echo "   lint - run lint on the source code, including its embedded documentation"
 	-@echo "     Run \"${OMAKE} help-lint\" for lint options"
+	-@echo "   "
+	-@echo "Building website: (run in the doc directory)"
+	-@cd doc && ${OMAKE} help
 	-@echo "   "
 
 help-test:
