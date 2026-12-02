@@ -156,14 +156,30 @@ $(OBJDIR)/%.o : src/%.c | $$(@D)/.DIR
 $(OBJDIR)/%.o : src/%.cxx | $$(@D)/.DIR
 	$(PERMON_COMPILE.cxx) $(abspath $<) -o $@
 
+srcs.tidy := $(foreach pkg, $(pkgs), $(srcs-$(pkg).c:src/%.c=$(OBJDIR)/%.tidy))
+
+$(OBJDIR)/%.tidy : src/%.c | $$(@D)/.DIR clang-tidy-ready-to-use
+	@clang-tidy ${PETSC_CLANG_TIDY_FIX} $(abspath $<) -- -std=gnu23 ${PERMON_PKG_CCPPFLAGS}
+
+clang-tidy-ready-to-use:
+	@grep -q MPIUNI ${PETSC_DIR}/${PETSC_ARCH}/include/petscconf.h || { echo "Run PETSc ./configure --with-mpi=0 before make clang-tidy"; exit 1; }
+	@clang-tidy -h >/dev/null 2>&1 || { echo >&2 "clang-tidy is not installed or in your path. You may need to install llvm."; exit 1; }
+
+clang-tidy: $(srcs.tidy)
+
 
 # all sources should get recompiled when permonvariables changes (i.e when configure is rerun or when permonvariables is manually edited.)
 $(srcs.o) : $(permonvariables)
 
-.PHONY: clean all
+.PHONY: clean all print clang-tidy clang-tidy-ready-to-use
 
 clean:
 	$(RM) -rf $(OBJDIR) $(LIBDIR)/libpermon* $(generated)
+
+# make print VAR=the-variable
+print:
+	$(info $($(VAR)))
+	@true
 
 allobj.d := $(srcs.o:%.o=%.d)
 # Tell make that allobj.d are all up to date.  Without this, the include

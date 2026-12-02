@@ -37,6 +37,17 @@ LDLIBS = $(filter -l%,$(PERMON_LIB))
 	$(LINK.cc) $^ $(LOADLIBES) $(LDLIBS) -o $@
 
 
+.PHONY: check allgtests-tap test print-test
+
+check:
+	+@echo "Running ${PERMON_PKG_PREFIX} check example to verify correct installation"
+	+@echo "Using ${PERMON_PKG_PREFIX}_DIR=${PERMON_PKG_DIR}, PETSC_DIR=${PETSC_DIR}, and PETSC_ARCH=${PETSC_ARCH}"
+	+@${OMAKE} -f ${ALLTESTS_MAKEFILE} PETSC_ARCH=${PETSC_ARCH} PETSC_DIR=${PETSC_DIR} PERMON_DIR=${PERMON_DIR} test search='${PERMON_CHECK_TEST}'
+	+@${OMAKE} -f ${ALLTESTS_MAKEFILE} PETSC_ARCH=${PETSC_ARCH} PETSC_DIR=${PETSC_DIR} PERMON_DIR=${PERMON_DIR} check-test-errors
+
+allgtests-tap: allgtest-tap
+	+@${OMAKE} -f ${ALLTESTS_MAKEFILE} PETSC_ARCH=${PETSC_ARCH} PETSC_DIR=${PETSC_DIR} PERMON_DIR=${PERMON_DIR} check-test-errors
+
 test:
 	+${OMAKE} -f ${ALLTESTS_MAKEFILE} PETSC_ARCH=${PETSC_ARCH} PETSC_DIR=${PETSC_DIR} PERMON_DIR=${PERMON_DIR} test
 

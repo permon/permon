@@ -3,11 +3,12 @@
 
 #
 # Basic targets to build PERMON library
-.PHONY: permon-all permon-all-local permon_chk_all chk_permon_pkg_dir chk_permon_petsc_dir_exists chk_permon_petsc_dir chklib_dir \
-        permon_libs deletelibs allclean permon_info docs alldoc alldocclean \
-        checkbadsource checkbadSource permon_checkclangformatversion permonclangformat gcov mergegcov
+.PHONY: permon-all permon-all-local chk_all_permon chk_permon_pkg_dir chk_permon_petsc_dir_exists chk_permon_petsc_dir chklib_dir \
+        libs_permon deletelibs allclean info_permon docs alldoc alldocclean \
+        getversion_permon getlinklibs_permon getincludedirs_permon branch-review checkgitclean checkclangformat \
+        checkbadsource checkbadSource checkclangformatversion_permon permonclangformat gcov mergegcov
 
-permon-all: permon_chk_all
+permon-all: chk_all_permon
 	@mkdir -p ./${PETSC_ARCH}/lib/permon/conf
 	${OMAKE_PRINTDIR} PETSC_ARCH=${PETSC_ARCH} PETSC_DIR=${PETSC_DIR} PERMON_DIR=${PERMON_DIR} PERMON_PKG_DIR=${PERMON_PKG_DIR} permon-all-local 2>&1 | tee ${PERMON_LOG};
 	@grep -E -i "( error | error: |no such file or directory)" ${PERMON_LOG} | tee ${PERMON_ERRLOG} > /dev/null
@@ -22,14 +23,14 @@ permon-all: permon_chk_all
  echo "=========================================" | tee -a ${PERMON_LOG}; \
 	 fi
 
-permon-all-local: permon_info permon_libs
+permon-all-local: info_permon libs_permon
 
-permon_chk_all: chk_permon_pkg_dir chk_permon_petsc_dir chklib_dir
+chk_all_permon: chk_permon_pkg_dir chk_permon_petsc_dir chklib_dir
 
 #
 # Builds the PERMON library using PETSc GNU Make parallel buildsystem
 #
-permon_libs:
+libs_permon:
 				+@r=`echo "${MAKEFLAGS}" | grep ' -j'`; \
         if [ "$$?" = 0 ]; then make_j=""; else make_j="-j${MAKE_NP}"; fi; \
         r=`echo "${MAKEFLAGS}" | grep ' -l'`; \
@@ -107,7 +108,7 @@ chk_permon_pkg_dir:
 #
 # Prints information about the system and version of PERMON being compiled
 #
-permon_info:
+info_permon:
 	-@echo "=========================================="
 	-@echo Starting on `hostname` at `date`
 	-@echo Machine characteristics: `uname -a`
@@ -152,14 +153,41 @@ checkbadSource: chk_permon_petsc_dir
 # TODO use PETSc clanformat rules when new clang-format releases seem to make only minor formatting changes
 # Check the version of clang-format - this rule is here to freeze the clang-format version independent of PETSc
 # The variables are defined in ${PETSC_DIR}/lib/petsc/conf/rules_util.mk included below
-permon_checkclangformatversion:
+checkclangformatversion_permon:
 	@version=`${PETSCCLANGFORMAT} --version | cut -d" " -f3 | cut -d"." -f 1` ;\
          if [ "$$version" = "version" ]; then version=`${PETSCCLANGFORMAT} --version | cut -d" " -f4 | cut -d"." -f 1`; fi;\
-         if [ $$version != 19 ]; then echo "Require clang-format version 19! Currently used ${PETSCCLANGFORMAT} version is $$version" ;false ; fi
+         if [ $$version != 19 ]; then echo "Require clang-format version 19! Currently used ${PETSCCLANGFORMAT} version is $$version. Specify a correct version binary path in PETSCCLANGFORMAT variable" ;false ; fi
 
 # Format all the source code in the given directory and down according to the file $PERMON_DIR/.clang_format
-permonclangformat: permon_checkclangformatversion chk_permon_petsc_dir
+permonclangformat: checkclangformatversion_permon chk_permon_petsc_dir
 	-@git --no-pager ls-files -z ${GITCFSRC} | xargs -0 -P $(MAKE_NP) -L 10 ${PETSCCLANGFORMAT} -i
+
+checkgitclean:
+	@if ! git diff --quiet HEAD; then \
+          echo "Git repository has uncommitted changes, cannot run checkclangformat"; \
+          git status -s --untracked-files=no; \
+          false; \
+        fi
+
+checkclangformat: checkclangformatversion_permon checkgitclean permonclangformat
+	@if ! git diff --quiet HEAD; then \
+          printf "The current commit has C/C++ source code formatting problems\n"; \
+          printf "Please run 'git diff HEAD' to check\n"; \
+          git diff --stat HEAD; \
+          false; \
+        fi
+
+getversion_permon:
+	-@git -C ${PERMON_PKG_DIR} describe --tags --always
+
+getlinklibs_permon:
+	-@echo ${PERMON_PKG_LIB}
+
+getincludedirs_permon:
+	-@echo ${PERMON_PKG_CC_INCLUDES}
+
+branch-review:
+	+${OMAKE} -f ${PETSC_DIR}/lib/petsc/conf/rules_gm.mk branch-review
 
 # include PETSc rules and rules_util at the end only if rules and petscrules files exist
 # - this is checked by the chk_permon_petsc_dir rule
