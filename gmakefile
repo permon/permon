@@ -175,4 +175,4 @@ $(allobj.d) : ;
 
 # Handle test framework (also defines compilation lines for both lib and test)
 # Also load definitions of quite() PETSC_COMPILE.c PETSC_COMPILE.cxx %/.DIR
-include $(PERMON_DIR)/gmakefile.test        # This must be below the all target
+include ./gmakefile.test        # This must be below the all target

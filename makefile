@@ -2,8 +2,8 @@
 # This is the makefile for installing PERMON <https://permon.vsb.cz/>.
 #
 
-ALL: permon-all ;
-all: permon-all ;
+ALL: permon-all
+all: permon-all
 LOCDIR = .
 DIRS   = src include
 
@@ -11,6 +11,8 @@ DIRS   = src include
 include lib/permon/conf/permon_variables
 include lib/permon/conf/permon_rules
 include lib/permon/conf/permon_test
+
+OMAKE_SELF = $(OMAKE) -f makefile
 
 cleanbin:
 	-@${RM} ${PERMON_DIR}/${PETSC_ARCH}/bin/*

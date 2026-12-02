@@ -3,9 +3,9 @@
 
 #
 # Basic targets to build PERMON library
-.PHONY: permon-all permon-all-local permon_chk_all chk_permon_pkg_dir chk_permon_petsc_dir chklib_dir \
+.PHONY: permon-all permon-all-local permon_chk_all chk_permon_pkg_dir chk_permon_petsc_dir_exists chk_permon_petsc_dir chklib_dir \
         permon_libs deletelibs allclean permon_info docs alldoc alldocclean \
-        checkbadsource permon_checkclangformatversion permonclangformat gcov mergegcov
+        checkbadsource checkbadSource permon_checkclangformatversion permonclangformat gcov mergegcov
 
 permon-all: permon_chk_all
 	@mkdir -p ./${PETSC_ARCH}/lib/permon/conf
@@ -53,7 +53,7 @@ chklib_dir:
 #
 # Check if PETSC_DIR variable specified is valid
 #
-chk_permon_petsc_dir:
+chk_permon_petsc_dir_exists:
 	@if [ -z ${PETSC_DIR} ]; then \
           printf ${PETSC_TEXT_HILIGHT}"*************************ERROR**************************************\n"; \
 	  echo "PETSC_DIR not specified!"; \
@@ -66,6 +66,8 @@ chk_permon_petsc_dir:
 	  echo "Note you need to use / to separate directories, not \\"; \
           printf "********************************************************************"${PETSC_TEXT_NORMAL}"\n"; \
     false; fi
+
+chk_permon_petsc_dir: chk_permon_petsc_dir_exists
 	@if [ ! -f ${PETSC_DIR}/${PETSC_ARCH}/lib/lib*petsc*.a ] && [ ! -f ${PETSC_DIR}/${PETSC_ARCH}/lib/lib*petsc*.${SL_LINKER_SUFFIX} ]; then \
           printf ${PETSC_TEXT_HILIGHT}"*************************ERROR**************************************\n"; \
 	  echo "Given PETSC_DIR=${PETSC_DIR} and PETSC_ARCH=${PETSC_ARCH}"; \
@@ -133,12 +135,12 @@ permon_info:
 
 # Builds all the documentation (website)
 docs:
-	cd doc; ${OMAKE_SELF} docs PERMON_PKG_DIR=${PERMON_PKG_DIR} PERMON_DIR=${PERMON_DIR} PETSC_DIR=${PETSC_DIR} PETSC_ARCH=${PETSC_ARCH}
+	cd doc; ${OMAKE_SELF} docs PERMON_PKG_DIR=${PERMON_PKG_DIR} PERMON_DIR=${PERMON_DIR} PETSC_DIR=${PETSC_DIR} $(if ${PETSC_ARCH},PETSC_ARCH=${PETSC_ARCH})
 
 alldoc: docs
 
 alldocclean:
-	cd doc; ${OMAKE_SELF} clean PERMON_PKG_DIR=${PERMON_PKG_DIR} PERMON_DIR=${PERMON_DIR} PETSC_DIR=${PETSC_DIR} PETSC_ARCH=${PETSC_ARCH}
+	cd doc; ${OMAKE_SELF} clean PERMON_PKG_DIR=${PERMON_PKG_DIR} PERMON_DIR=${PERMON_DIR} PETSC_DIR=${PETSC_DIR} $(if ${PETSC_ARCH},PETSC_ARCH=${PETSC_ARCH})
 
 
 # Check that source code does not violate basic PETSc coding standards

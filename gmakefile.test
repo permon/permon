@@ -10,7 +10,7 @@ PETSCCONFIGDIR ?= $(if $(PETSC_ARCH), $(PETSC_DIR)/config, $(PETSC_DIR)/share/pe
 mkfile_path := $(abspath $(lastword $(MAKEFILE_LIST)))
 TESTSRCDIR ?= $(dir $(mkfile_path))src
 
--include $(PERMON_DIR)/lib/permon/conf/permon_variables
+-include $(dir $(mkfile_path))lib/permon/conf/permon_variables
 
 TESTDIR ?= ./$(PETSC_ARCH)/tests
 MODDIR := $(PETSC_DIR)/$(PETSC_ARCH)/include
@@ -64,7 +64,7 @@ ifeq ($(VALGRIND),1)
   TESTFLAGS += -V # Add valgrind option to the flags
 endif
 ifeq ($(DEBUG),1)
-  TESTFLAGS += -d  Launch test in debugger
+  TESTFLAGS += -d # Launch test in debugger
 endif
 ifeq ($(REPLACE),1)
   TESTFLAGS += -m # Replace results by passing -m to petscdiff
@@ -247,15 +247,15 @@ else ifdef gmakesearchin
 else ifdef argsearch
   TESTTARGETS := $(foreach v,$(alltesttargets),$(if $(findstring $(argsearch),$($(v)_ARGS)),$(v)))
 else ifdef search
-  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --searchin=$(searchin) 'name' '$(search)')
+  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --petsc-dir=$(PETSC_DIR) --petsc-arch=$(PETSC_ARCH) --searchin=$(searchin) 'name' '$(search)')
 else ifdef s
-  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --searchin=$(searchin) 'name' '$(s)')
+  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --petsc-dir=$(PETSC_DIR) --petsc-arch=$(PETSC_ARCH) --searchin=$(searchin) 'name' '$(s)')
 else ifdef test-fail
   TESTTARGETS := $(shell $(TESTDIR)/echofailures.sh)
 else ifdef query
-  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --searchin=$(searchin) '$(query)' '$(queryval)')
+  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --petsc-dir=$(PETSC_DIR) --petsc-arch=$(PETSC_ARCH) --searchin=$(searchin) '$(query)' '$(queryval)')
 else ifdef q
-  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --searchin=$(searchin) '$(q)' '$(qv)')
+  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --petsc-dir=$(PETSC_DIR) --petsc-arch=$(PETSC_ARCH) --searchin=$(searchin) '$(q)' '$(qv)')
 else # No filter - run them all, but delete the executables as we go
   TESTTARGETS := $(testpkgs)
   ifneq ($(PRINTONLY),1)
