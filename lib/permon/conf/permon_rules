@@ -6,7 +6,7 @@
 .PHONY: permon-all permon-all-local chk_all_permon chk_permon_pkg_dir chk_permon_petsc_dir_exists chk_permon_petsc_dir chklib_dir \
         libs_permon deletelibs allclean info_permon docs alldoc alldocclean \
         getversion_permon getlinklibs_permon getincludedirs_permon branch-review checkgitclean checkclangformat \
-        checkbadsource checkbadSource checkclangformatversion_permon permonclangformat gcov mergegcov
+        checkbadsource checkbadSource checkclangformatversion_permon clangformat_permon lint_permon help-lint_permon gcov mergegcov
 
 permon-all: chk_all_permon
 	@mkdir -p ./${PETSC_ARCH}/lib/permon/conf
@@ -159,7 +159,7 @@ checkclangformatversion_permon:
          if [ $$version != 19 ]; then echo "Require clang-format version 19! Currently used ${PETSCCLANGFORMAT} version is $$version. Specify a correct version binary path in PETSCCLANGFORMAT variable" ;false ; fi
 
 # Format all the source code in the given directory and down according to the file $PERMON_DIR/.clang_format
-permonclangformat: checkclangformatversion_permon chk_permon_petsc_dir
+clangformat_permon: checkclangformatversion_permon chk_permon_petsc_dir
 	-@git --no-pager ls-files -z ${GITCFSRC} | xargs -0 -P $(MAKE_NP) -L 10 ${PETSCCLANGFORMAT} -i
 
 checkgitclean:
@@ -169,13 +169,27 @@ checkgitclean:
           false; \
         fi
 
-checkclangformat: checkclangformatversion_permon checkgitclean permonclangformat
+checkclangformat: checkclangformatversion_permon checkgitclean clangformat_permon
 	@if ! git diff --quiet HEAD; then \
           printf "The current commit has C/C++ source code formatting problems\n"; \
           printf "Please run 'git diff HEAD' to check\n"; \
           git diff --stat HEAD; \
           false; \
         fi
+
+lint_permon:
+	${PYTHON} ${PERMON_DIR}/lib/permon/bin/maint/permonClangLinter.py --PETSC_DIR=${PETSC_DIR} --PETSC_ARCH=${PETSC_ARCH} --PERMON_DIR=${PERMON_DIR} --PERMON_PKG_DIR=${PERMON_PKG_DIR} --verbose=${V} --apply-patches=${REPLACE} $(LINTER_OPTIONS) ${DIRECTORY}
+
+help-lint_permon:
+	@${PYTHON} ${PERMON_DIR}/lib/permon/bin/maint/permonClangLinter.py --help
+	-@echo "Basic usage:"
+	-@echo "   make lint_permon <options> [DIRECTORY=directory]"
+	-@echo
+	-@echo "Options:"
+	-@echo "  V=[0, 1, 2, 3]                        Enable increasingly verbose output"
+	-@echo "  REPLACE=[1, 0]                        Enable or disable applying patches"
+	-@echo "  LINTER_OPTIONS=\"--opt1 --opt2 ...\"    See above for available options"
+	-@echo
 
 getversion_permon:
 	-@git -C ${PERMON_PKG_DIR} describe --tags --always

@@ -12,7 +12,7 @@ PERMON follows PETSc code standards.
 Please read the code standards chapter of the PETSc developer guide https://petsc.org/release/developers/style/. The code style can be checked and mostly enforced by running
 ```
 make checkbadsource
-make permonclangformat
+make clangformat_permon
 ```
 
 Before filing a pull request (PR):
