@@ -2,6 +2,7 @@ TESTMODE = testexamples
 ALLTESTS_CHECK_FAILURES = no
 ALLTESTS_MAKEFILE = gmakefile.test
 alltests:
+	-@echo "Running all tests"
 	-@${RM} -rf ${PETSC_ARCH}/lib/permon/conf/alltests.log alltests.log
 	+@if [ -f ${PERMON_DIR}/share/permon/examples/gmakefile.test ] ; then \
             ALLTESTS_MAKEFILE=${PERMON_DIR}/share/permon/examples/gmakefile.test ; \

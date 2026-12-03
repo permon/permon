@@ -385,7 +385,7 @@ help-test:
 	-@echo "    ${OMAKE} test test-fail='1'"
 	-@echo
 	-@echo "  To see which targets match a given pattern (useful for doing a specific target):"
-	-@echo "    ${OMAKE} print-test search=tutorials*"
+	-@echo "    ${OMAKE} print-test search='tutorials*'"
 	-@echo
 	-@echo "  To build an executable, give full path to location:"
 	-@echo '    ${OMAKE} $${PETSC_ARCH}/tests/tutorials/ex1'
