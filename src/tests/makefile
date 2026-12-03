@@ -7,7 +7,7 @@ FPPFLAGS    =
 LOCDIR      = src/tests
 EXAMPLESC   = ex1.c ex2.c ex3.c
 EXAMPLESF   =
-MANSEC      =
+MANSEC      = QP
 CLEANFILES  =
 
 include ${PERMON_DIR}/lib/permon/conf/permon_base

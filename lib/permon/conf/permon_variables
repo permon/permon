@@ -1,5 +1,37 @@
 # -*- mode: makefile -*-
 
+_permon_nonhelp_goals := $(if $(MAKECMDGOALS),$(filter-out help help-%,$(MAKECMDGOALS)),all)
+_permon_nondoc_goals  := $(filter-out docs alldoc alldocclean,$(_permon_nonhelp_goals))
+
+define _permon_nl
+
+
+endef
+define _permon_error
+$(eval _h := $(shell printf '\033[1;31m'))$(eval _n := $(shell printf '\033[0;39m\033[0;49m'))$(error $(_permon_nl)$(_h)*************************ERROR**************************************$(_permon_nl)$1$(_permon_nl)********************************************************************$(_n))
+endef
+
+ifneq ($(_permon_nonhelp_goals),)
+  ifeq ($(strip $(PERMON_DIR)),)
+    $(call _permon_error,PERMON_DIR not specified!)
+  endif
+  ifeq ($(wildcard $(PERMON_DIR)/include/permonsys.h),)
+    $(call _permon_error,Incorrect PERMON_DIR specified: $(PERMON_DIR)!$(_permon_nl)File $(PERMON_DIR)/include/permonsys.h does not exist.)
+  endif
+  ifeq ($(strip $(PETSC_DIR)),)
+    $(call _permon_error,PETSC_DIR not specified!)
+  endif
+  ifeq ($(wildcard $(PETSC_DIR)/include/petscversion.h),)
+    $(call _permon_error,Incorrect PETSC_DIR specified: $(PETSC_DIR)!$(_permon_nl)File $(PETSC_DIR)/include/petscversion.h does not exist.)
+  endif
+endif
+
+ifneq ($(_permon_nondoc_goals),)
+  ifeq ($(wildcard $(PETSC_DIR)/$(PETSC_ARCH)/lib/petsc/conf/petscvariables),)
+    $(call _permon_error,PETSC_ARCH not specified or invalid!$(_permon_nl)Missing $(PETSC_DIR)/$(PETSC_ARCH)/lib/petsc/conf/petscvariables)
+  endif
+endif
+
 # include PETSc variables only if variables and petscvariables files exist
 # - this is checked by the chk_permon_petsc_dir rule
 ifneq ("$(wildcard ${PETSC_DIR}/lib/petsc/conf/variables)","")
@@ -41,7 +73,9 @@ PERMON_PKG_FCPPFLAGS      = ${${PERMON_PKG_PREFIX}_FCPPFLAGS}
 PERMON_PKG_C_SH_LIB_PATH  = ${${PERMON_PKG_PREFIX}_C_SH_LIB_PATH}
 PERMON_PKG_F_SH_LIB_PATH  = ${${PERMON_PKG_PREFIX}_F_SH_LIB_PATH}
 PERMON_PKG_DEP_LIBS       = ${${PERMON_PKG_PREFIX}_DEP_LIBS}
+PERMON_PKG_LIB            = ${${PERMON_PKG_PREFIX}_LIB}
 PERMON_PKG_MAIN_HEADER    = ${${PERMON_PKG_PREFIX}_MAIN_HEADER}
+PERMON_CHECK_TEST        ?= tutorials-ex1_1
 
 
 # Log file paths.
@@ -74,4 +108,5 @@ PERMON_LIB = ${PERMON_C_SH_LIB_PATH} -L${PERMON_LIB_DIR} ${PERMON_LIB_BASIC} ${P
 #  Escape codes to change the text color on xterms and terminals
 PETSC_TEXT_HILIGHT ?= "\033[1;31m"
 PETSC_TEXT_NORMAL ?= "\033[0;39m\033[0;49m"
+OMAKE ?= $(MAKE)
 

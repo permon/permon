@@ -3,12 +3,14 @@
 # Account for PETSc prefix installation (empty/unset PETSC_ARCH)
 PETSCCONFIGDIR ?= $(if $(PETSC_ARCH), $(PETSC_DIR)/config, $(PETSC_DIR)/share/petsc/examples/config)
 
-# TESTSRCDIR is always relative to gmakefile.test
-#  This must be before includes
-mkfile_path := $(abspath $(lastword $(MAKEFILE_LIST)))
-TESTSRCDIR := $(dir $(mkfile_path))src
+.SUFFIXES: ${SUFFIXES} .PETSc .C .cc .cpp .cxx .r .rm .so .html .ad .m .tex .make .fig .svg .eps .pdf .jpg .png .dvi .ps .fiat .cu
 
-include $(PERMON_DIR)/lib/permon/conf/permon_variables
+# TESTSRCDIR is always relative to gmakefile.test
+# This must be before includes
+mkfile_path := $(abspath $(lastword $(MAKEFILE_LIST)))
+TESTSRCDIR ?= $(dir $(mkfile_path))src
+
+-include $(dir $(mkfile_path))lib/permon/conf/permon_variables
 
 TESTDIR ?= ./$(PETSC_ARCH)/tests
 MODDIR := $(PETSC_DIR)/$(PETSC_ARCH)/include
@@ -16,83 +18,92 @@ TESTLOGTAPFILE ?= $(TESTDIR)/test_$(PETSC_ARCH)_tap.log
 TESTLOGERRFILE ?= $(TESTDIR)/test_$(PETSC_ARCH)_err.log
 EXAMPLESDIR := $(TESTSRCDIR)
 
-empty :=
-space := $(empty) $(empty)
-comma := ,
-
 pkgs := tests tutorials
-pkgs_comma := $(subst $(space),$(comma),$(pkgs))
 
 petscconf      := $(PETSC_DIR)/$(PETSC_ARCH)/include/petscconf.h
 petscvariables := $(PETSC_DIR)/$(PETSC_ARCH)/lib/petsc/conf/petscvariables
 generatedtest  := $(TESTDIR)/testfiles
 
-.SECONDEXPANSION:		# to expand $$(@D)/.DIR
+.SECONDEXPANSION: # to expand $$(@D)/.DIR
 
-TESTFLAGS :=             # Initialize as simple variable
+TESTFLAGS :=  # Initialize as simple variable
 
-#workarround old cygwin versions
+#workaround old cygwin versions
 ifeq ($(PETSC_CYGWIN_BROKEN_PIPE),1)
 ifeq ($(shell basename $(AR)),ar)
   V ?=1
 endif
 endif
-V ?= $(if $(findstring s,$(MAKEFLAGS)),0)
+# gmake should turn '-s', '--silent', and '--quiet' into an 's' in the first word of MAKEFLAGS
+MAKEFLAGS_FW=$(firstword $(MAKEFLAGS))
+# ignore first work if it starts with -, because then there are no shortoptions
+MAKEFLAGS_SHORT=$(patsubst -%,,$(MAKEFLAGS_FW))
+MAKEFLAGS_SILENT=$(findstring s,$(MAKEFLAGS_SHORT))
+V ?= $(if $(MAKEFLAGS_SILENT),0)
 ifeq ($(V),)  # Default
   quiet_HELP := "Use \"$(MAKE) V=1\" to see verbose compile lines, \"$(MAKE) V=0\" to suppress.\n"
-  quiet = @printf $(quiet_HELP)$(eval quiet_HELP:=)"  %10s %s\n" "$1$2" "$@"; $($1)
-  quiettest = @printf "  %10s %s\n" "TEST" "$(@:$(TESTDIR)/counts/%.counts=%)";
-else ifeq ($(V),0)		# Suppress entire command
+  quiet = @printf $(quiet_HELP)$(eval quiet_HELP:=)" %10s %s\n" "$1$2" "$@"; $($1)
+  quiettest = @printf " %10s %s\n" "TEST" "$(@:$(TESTDIR)/counts/%.counts=%)";
+else ifeq ($(V),0)	# Suppress entire command
   quiet = @$($1)
   quiettest = @
   TESTFLAGS += -o err_only
-else				# Show the full command line
+else      # Show the full command line
   quiet = $($1)
   quiettest =
   TESTFLAGS += -v
 endif
 
 ifeq ($(FORCE),1)
-  TESTFLAGS += -f    # force test execution
+  TESTFLAGS += -f # force test execution
+endif
+ifeq ($(CUDAMEMCHECK),1)
+  TESTFLAGS += -U # Add CUDA "compute-sanitizer --tool memcheck" option to the flags
 endif
 ifeq ($(VALGRIND),1)
-  TESTFLAGS += -V    # Add valgrind to the flags
+  TESTFLAGS += -V # Add valgrind option to the flags
+endif
+ifeq ($(DEBUG),1)
+  TESTFLAGS += -d # Launch test in debugger
 endif
 ifeq ($(REPLACE),1)
-  TESTFLAGS += -m    # Replace results by passing -m to petscdiff
+  TESTFLAGS += -m # Replace results by passing -m to petscdiff
 endif
 ifeq ($(OUTPUT),1)
-  TESTFLAGS += -o 'err_only'    # Show only the errors on stdout
+  TESTFLAGS += -o 'err_only' # Show only the errors on stdout
 endif
 ifeq ($(ALT),1)
-  TESTFLAGS += -M    # Replace alt files by passing -M to petscdiff
+  TESTFLAGS += -M # Replace alt files by passing -M to petscdiff
 endif
 PRINTONLY ?= 0
 ifeq ($(PRINTONLY),1)
-  TESTFLAGS += -p    # Pass -p to petscdiff to print only command
+  TESTFLAGS += -p  # Pass -p to petscdiff to print only command
 endif
 ifeq ($(DIFF_NUMBERS),1)
-  TESTFLAGS += -j    # Pass -j to petscdiff to diff the actual numbers
+  TESTFLAGS += -j # Pass -j to petscdiff to diff the actual numbers
 endif
 ifdef OPTIONS
-  TESTFLAGS += -a '$(OPTIONS)'   # override arguments
+  TESTFLAGS += -a '$(OPTIONS)' # override arguments
+endif
+ifdef EXTRA_OPTIONS_INITIAL
+  TESTFLAGS += -e '$(EXTRA_OPTIONS_INITIAL)' # add initial arguments
 endif
 ifdef EXTRA_OPTIONS
-  TESTFLAGS += -e '$(EXTRA_OPTIONS)'  # add extra arguments
+  TESTFLAGS += -E '$(EXTRA_OPTIONS)' # add final arguments
 endif
 ifdef NP
-  TESTFLAGS += -n $(NP)  # set number of processes
+  TESTFLAGS += -n $(NP) # set number of processes
 endif
 # Override the default timeout that may be found at the top of config/petsc_harness.sh
 # This must be an integer.  It is given in seconds.
 ifdef TIMEOUT
-  TESTFLAGS += -t $(TIMEOUT)  # Override the default timeout
+  TESTFLAGS += -t $(TIMEOUT) # Override the default timeout
 endif
 
-$(generatedtest) : $(petscconf) $(petscvariables) $(PETSCCONFIGDIR)/gmakegentest.py $(TESTDIR)/.DIR | $$(@D)/.DIR
-	$(PYTHON) $(PETSCCONFIGDIR)/gmakegentest.py --petsc-dir=$(PETSC_DIR) --petsc-arch=$(PETSC_ARCH) --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --pkg-dir=$(PERMON_DIR) --pkg-name=permon --pkg-pkgs=$(pkgs_comma) --pkg-arch=$(PETSC_ARCH)
+$(generatedtest) : $(petscconf) $(petscvariables) $(PETSCCONFIGDIR)/gmakegen.py $(PETSCCONFIGDIR)/gmakegentest.py $(TESTDIR)/.DIR | $$(@D)/.DIR
+	$(PYTHON) $(PETSCCONFIGDIR)/gmakegentest.py --petsc-dir=$(PETSC_DIR) --petsc-arch=$(PETSC_ARCH) --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --pkg-dir=$(PERMON_DIR) --pkg-name=permon --pkg-pkgs="$(pkgs)" --pkg-arch=$(PETSC_ARCH)
 
-ifneq ($(filter-out clean check,$(MAKECMDGOALS:clean%=clean)),)
+ifneq ($(filter-out help docs clean distclean check info gmakeinfo libs all install install-lib checkbadSource checkbadFileChange deletefortranbindings fortranbindings alletags etags clangformat clangformat_permon checkclangformat fprettify lint lint_permon help-lint_permon clang-tidy shellcheck checkshellcheck branch-review fixbadSource get% %build,$(MAKECMDGOALS:clean%=clean)),)
 include $(generatedtest)
 endif
 
@@ -102,18 +113,18 @@ else
   cc_name := CC
 endif
 
-PETSC_COMPILE.c = $(call quiet,$(cc_name)) -c $(PCC_FLAGS) $(PFLAGS) $(CCPPFLAGS) $(C_DEPFLAGS)
+PETSC_COMPILE.c = $(call quiet,$(cc_name)) -c $(PCC_FLAGS) $($(CLANGUAGE)FLAGS) $(CCPPFLAGS) $(C_DEPFLAGS)
 PETSC_COMPILE.cxx = $(call quiet,CXX) -c $(CXX_FLAGS) $(CXXFLAGS) $(CXXCPPFLAGS) $(CXX_DEPFLAGS)
-PETSC_COMPILE.cu = $(call quiet,CUDAC) -c $(CUDAC_FLAGS) --compiler-options="$(PCC_FLAGS) $(CXXFLAGS) $(CCPPFLAGS)"
-PETSC_GENDEPS.cu = $(call quiet,CUDAC,.dep) --generate-dependencies --output-directory=$(@D) $(CUDAC_FLAGS) --compiler-options="$(PCC_FLAGS) $(CXXFLAGS) $(CCPPFLAGS)"
-PETSC_COMPILE.F = $(call quiet,FC) -c $(FC_FLAGS) $(FFLAGS) $(FCPPFLAGS) $(FC_DEPFLAGS)
+PETSC_COMPILE.cu = $(call quiet,CUDAC) -c $(MPICXX_INCLUDES) $(CUDAC_FLAGS) $(CUDAPP_FLAGS) $(CUDAFLAGS) $(CUDA_HOSTFLAGS)
+PETSC_GENDEPS.cu = ${CUDA_PETSC_GENDEPS}
 
-PERMON_COMPILE.c    =  $(PETSC_COMPILE.c) $(PERMON_CC_INCLUDES)
-PERMON_COMPILE.cxx  =  $(PETSC_COMPILE.cxx) $(PERMON_CC_INCLUDES)
+PERMON_COMPILE.c = $(PETSC_COMPILE.c) $(PERMON_CC_INCLUDES)
+PERMON_COMPILE.cxx = $(PETSC_COMPILE.cxx) $(PERMON_CC_INCLUDES)
+PERMON_COMPILE.cu = $(PETSC_COMPILE.cu) $(PERMON_CC_INCLUDES)
 
 
-testlangs := c cu cxx F F90
-$(foreach lang, $(testlangs), $(eval \
+testlangs := c cu cxx
+$(foreach lang, $(testlangs), $(eval\
   testexe.$(lang) = $(foreach pkg, $(pkgs), $(testsrcs-$(pkg).$(lang):%.$(lang)=$(TESTDIR)/%))))
 concattestlang = $(foreach lang, $(2), $(testsrcs-$(1).$(lang):%.$(lang)=$(TESTDIR)/%.o))
 testsrcs.o := $(foreach pkg, $(pkgs), $(call concattestlang,$(pkg),$(testlangs)))
@@ -131,42 +142,15 @@ $(TESTDIR)/%.o : $(EXAMPLESDIR)/%.cxx | $$(@D)/.DIR
 	$(PERMON_COMPILE.cxx) $(abspath $<) -o $@
 
 $(TESTDIR)/%.o : $(EXAMPLESDIR)/%.cu | $$(@D)/.DIR
-	$(PETSC_COMPILE.cu) $(abspath $<) -o $@ # Compile first so that if there is an error, it comes from a normal compile
+	$(PERMON_COMPILE.cu) $(abspath $<) -o $@ # Compile first so that if there is an error, it comes from a normal compile
 	@$(PETSC_GENDEPS.cu) $(abspath $<) -o $(@:%.o=%.d) # Generate the dependencies for later
 
-# Test modules go in the same directory as the target *.o
-TESTMODDIR = $(@D)
-FCMOD = cd
-$(TESTDIR)/%.o : $(EXAMPLESDIR)/%.F | $$(@D)/.DIR
-ifeq ($(FC_MODULE_OUTPUT_FLAG),)
-	$(call quiet,FCMOD) $(TESTMODDIR) && $(FC) -c $(FC_FLAGS) $(FFLAGS) $(FCPPFLAGS) $(FC_DEPFLAGS) -I$(dir $<) $(abspath $<) -o $(abspath $@)
-else
-	$(PETSC_COMPILE.F) -I$(dir $<) $(abspath $<) -o $@ $(FC_MODULE_OUTPUT_FLAG)$(TESTMODDIR) $(FC_MODULE_FLAG)$(TESTMODDIR)
-endif
-	-@$(GFORTRAN_DEP_CLEANUP)
-
-$(TESTDIR)/%.o : $(EXAMPLESDIR)/%.F90 | $$(@D)/.DIR
-ifeq ($(FC_MODULE_OUTPUT_FLAG),)
-	$(call quiet,FCMOD) $(TESTMODDIR) && $(FC) -c $(FC_FLAGS) $(FFLAGS) $(FCPPFLAGS) $(FC_DEPFLAGS) -I$(dir $<) $(abspath $<) -o $(abspath $@)
-else
-	$(PETSC_COMPILE.F) -I$(dir $<) $(abspath $<) -o $@ $(FC_MODULE_OUTPUT_FLAG)$(TESTMODDIR) $(FC_MODULE_FLAG)$(TESTMODDIR)
-endif
-	-@$(GFORTRAN_DEP_CLEANUP)
-
-#   This is a hack to fix a broken gfortran.
-define GFORTRAN_DEP_CLEANUP
-  if test -e "$(@:%.o=%.d)" && head -1 "$(@:%.o=%.d)" | grep -F -q -v : ; then\
-    echo "$(@): \\" > $(@:%.o=%.dtemp) ; \
-    tr '\n' '@' < $(@:%.o=%.d) | cut -d: -f2- | tr '@' '\n' >> $(@:%.o=%.dtemp) ; \
-    mv $(@:%.o=%.dtemp) $(@:%.o=%.d); \
-  fi
-endef
-
+# link line constructed differently for gmakefile vs gmakefile.test invocation
 PERMON_TEST_LIB = $(PERMON_LIB)
 
 # Test executables
 $(testexe.c) $(testexe.cu) : $(TESTDIR)/% : $(TESTDIR)/%.o $$^ $(libpermonall)
-	$(call quiet,CLINKER) -o $@ $^ $(PERMON_TEST_LIB)
+	$(call quiet,CLINKER) $(EXEFLAGS) -o $@ $^ $(PERMON_TEST_LIB)
 
 $(testexe.cxx) : $(TESTDIR)/% : $(TESTDIR)/%.o $$^ $(libpermonall)
 	$(call quiet,CXXLINKER) -o $@ $^ $(PERMON_TEST_LIB)
@@ -201,8 +185,8 @@ $(TESTDIR)/counts/%.counts :
 
 # Targets to run tests and remove executables, by package-lang pairs.
 # Run the tests in each batch using recursive invocation of make because
-# we need all of them to complete before removing the executables.  Make
-# doesn't guarantee an exploration order for the graph.  Only recursive
+# we need all of them to complete before removing the executables. Make
+# doesn't guarantee an exploration order for the graph. Only recursive
 # if there is something to be done.
 alltest-rm := $(foreach pkg, $(pkgs), $(foreach lang, $(testlangs), test-rm-$(pkg).$(lang)))
 $(alltest-rm) : test-rm-% : test-%
@@ -224,7 +208,7 @@ $(testsrcs.o) : $(petscvariables)
 .PRECIOUS: %/.DIR
 
 .SUFFIXES: # Clear .SUFFIXES because we don't use implicit rules
-.DELETE_ON_ERROR:               # Delete likely-corrupt target file if rule fails
+.DELETE_ON_ERROR: # Delete likely-corrupt target file if rule fails
 
 .PHONY: clean cleantest all
 
@@ -234,43 +218,49 @@ cleantest:
 clean: cleantest
 
 alltest.d := $(testsrcs.o:%.o=%.d)
-# Tell make that alltest.d are all up to date.  Without this, the include
+# Tell make that alltest.d are all up to date. Without this, the include
 # below has quadratic complexity, taking more than one second for a
 # do-nothing build of PETSc (much worse for larger projects)
 $(alltest.d) : ;
 
 -include $(alltest.d)
 
-# Tests can be generated by searching
-# Percent is a wildcard (only one allowed):
-#    make -f gmakefile test search=sys%ex2
-# To match internal substrings (matches *ex2*):
-#    make -f gmakefile test searchin=ex2
-# Search and searchin can be combined:
-#    make -f gmakefile test search='sys%' searchin=ex2
-# For args:
-#    make -f gmakefile test argsearch=cuda
-# For general glob-style searching using python:
-# NOTE: uses shell which is possibly slower and is possibly more brittle
-#    make -f gmakefile test globsearch='sys*ex2*'
-ifdef search
-  TESTTARGETS := $(filter $(search),$(alltesttargets))
-  ifdef searchin
-    TESTTARGETS2 := $(foreach v,$(TESTTARGETS),$(if $(findstring $(searchin),$(v)),$(v)))
+# Tests can be generated by searching -- see documentation below
+showreport=
+ifndef searchin
+   searchin = " "
+endif
+ifdef i
+   searchin = $(i)
+endif
+ifdef gs
+  gmakesearch = $(gs)
+endif
+ifdef gmakesearch
+  TESTTARGETS := $(filter $(gmakesearch),$(alltesttargets))
+  ifdef gmakesearchin
+    TESTTARGETS2 := $(foreach v,$(TESTTARGETS),$(if $(findstring $(gmakesearchin),$(v)),$(v)))
     TESTTARGETS := $(TESTTARGETS2)
   endif
-else ifdef searchin
-  TESTTARGETS := $(foreach v,$(alltesttargets),$(if $(findstring $(searchin),$(v)),$(v)))
+else ifdef gmakesearchin
+  TESTTARGETS := $(foreach v,$(alltesttargets),$(if $(findstring $(gmakesearchin),$(v)),$(v)))
 else ifdef argsearch
   TESTTARGETS := $(foreach v,$(alltesttargets),$(if $(findstring $(argsearch),$($(v)_ARGS)),$(v)))
-else ifdef globsearch
-  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) 'name' '$(globsearch)')
+else ifdef search
+  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --petsc-dir=$(PETSC_DIR) --petsc-arch=$(PETSC_ARCH) --searchin=$(searchin) 'name' '$(search)')
+else ifdef s
+  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --petsc-dir=$(PETSC_DIR) --petsc-arch=$(PETSC_ARCH) --searchin=$(searchin) 'name' '$(s)')
 else ifdef test-fail
-  TESTTARGETS := $(shell $(PETSC_ARCH)/tests/echofailures.sh)
+  TESTTARGETS := $(shell $(TESTDIR)/echofailures.sh)
 else ifdef query
-  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) '$(query)' '$(queryval)')
-else                            # No filter - run them all, but delete the executables as we go
+  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --petsc-dir=$(PETSC_DIR) --petsc-arch=$(PETSC_ARCH) --searchin=$(searchin) '$(query)' '$(queryval)')
+else ifdef q
+  TESTTARGETS := $(shell $(PYTHON) $(PETSCCONFIGDIR)/query_tests.py --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --petsc-dir=$(PETSC_DIR) --petsc-arch=$(PETSC_ARCH) --searchin=$(searchin) '$(q)' '$(qv)')
+else # No filter - run them all, but delete the executables as we go
   TESTTARGETS := $(testpkgs)
+  ifneq ($(PRINTONLY),1)
+    showreport = "-s" # Only show full report when all tests are run
+  endif
 endif
 
 .PHONY: report_tests print-test
@@ -278,6 +268,9 @@ endif
 print-test:
 	$(info $(TESTTARGETS))
 	@true
+
+show-fail:
+	-@$(PYTHON) $(PETSCCONFIGDIR)/report_tests.py -d $(TESTDIR)/counts -f
 
 # Don't start running tests until starttime has completed
 $(alltesttargets:%=$(TESTDIR)/counts/%.counts) : starttime
@@ -288,48 +281,64 @@ starttime: pre-clean $(libpermonall)
 
 report_tests: starttime $(TESTTARGETS)
 	@$(eval ENDTIME := $(shell date +%s))
-	-@if test ${PRINTONLY} -ne 1; then  elapsed_time=$$(($(ENDTIME)- $(STARTTIME))) && \
-	$(PYTHON) $(PETSCCONFIGDIR)/report_tests.py -m $(MAKE) -d $(TESTDIR)/counts -t 5 -e $${elapsed_time};\
-    fi
+	-@ elapsed_time=$$(($(ENDTIME)- $(STARTTIME))) &&\
+	$(PYTHON) $(PETSCCONFIGDIR)/report_tests.py -m $(MAKE) -d $(TESTDIR)/counts -t 5 -e $${elapsed_time} $(showreport)
 
 check_output:
-	$(PYTHON) $(PETSCCONFIGDIR)/gmakegentest.py --petsc-dir=$(PETSC_DIR) --petsc-arch=$(PETSC_ARCH) --testdir=$(TESTDIR) --check-output
+	$(PYTHON) $(PETSCCONFIGDIR)/gmakegentest.py --petsc-dir=$(PETSC_DIR) --petsc-arch=$(PETSC_ARCH) --testdir=$(TESTDIR) --srcdir=$(TESTSRCDIR) --pkg-dir=$(PERMON_DIR) --pkg-name=permon --pkg-pkgs="$(pkgs)" --pkg-arch=$(PETSC_ARCH) --check-output
 
-# Do not how how to invoke test from makefile
+# If users make is a gnumake then these messages are provided even if the user does not do make -f gmakefile.test
 HASGMAKEFILE := $(filter gmakefile,$(MAKEFILE_LIST))
 ifeq ($(HASGMAKEFILE),gmakefile)
-helpdeps:=help-make help-targets
-makefile="gmakefile"
-other_help="To see full test help: make -f gmakefile.test help"
+helpdeps:= help-nontest
 else
-helpdeps:=help-make help-targets help-test
-makefile="gmakefile.test"
-other_help=""
+helpdeps:= help-test
 endif
 
-help: ${helpdeps}
-	-@echo "Above is from: ${helpdeps}"
-	-@echo "${other_help}"
+help: help-make ${helpdeps}
+	-@echo ""
 
 help-make:
 	-@echo
-	-@echo "Basic build usage:"
-	-@echo "   make -f ${makefile} <options>"
-	-@echo
-	-@echo "Options:"
-	-@echo "  V=0           Very quiet builds"
-	-@echo "  V=1           Verbose builds"
+	-@echo "PERMON makefile Basic usage:"
+	-@echo "  ${OMAKE} rule <V=1 for verbose output> <other options>"
 	-@echo
 
-help-targets:
-	-@echo "All makefile targets and their dependencies:"
-	-@grep ^[a-z] ${makefile} | grep : | grep -v =
+help-nontest:
+	-@echo "Available rules:"
+	-@echo "   all - build (update) the PERMON and related libraries in parallel"
+	-@echo "   libs_permon - build (update) the PERMON and related libraries"
+	-@echo "   check - run a basic check that the libraries are built correctly and can be used"
+	-@echo "   "
+	-@echo "   getversion_permon - print the PERMON version"
+	-@echo "   getlinklibs_permon - print the libraries that a PERMON application must link against"
+	-@echo "   getincludedirs_permon - print the include directories that a PERMON application must be compiled against"
+	-@echo "   getmpiexec - print the mpiexec to use to run PERMON programs"
+	-@echo "   getcflags - print the C compiler flags PERMON is using"
+	-@echo "   getcxxflags - print the C++ compiler flags PERMON is using"
+	-@echo "   "
+	-@echo "   alltests - run the entire PERMON test suite"
+	-@echo "   test - use \"make help-test\" for help on running the extensive tests"
 	-@echo
-	-@echo
+	-@echo "Developer rules:"
+	-@echo "   docs - build all the PERMON documentation locally as a website"
+	-@echo "   clean - delete libraries, object files, and test executables"
+	-@echo "   cleantest - delete built test executables and test logs"
+	-@echo "   clangformat_permon - run clangformat on the PERMON C/C++ source code"
+	-@echo "   checkclangformat - check that the PERMON C/C++ source code satisfies .clang-format"
+	-@echo "   branch-review [PETSC_LLM_CLI=command] [PETSC_LLM_MODEL=modelname] - have an LLM (Claude Code by default) review the branch"
+	-@echo "   clang-tidy [PETSC_CLANG_TIDY_FIX=--fix] - run clang-tidy on the PERMON C code"
+	-@echo "   checkbadSource - check the source code for violations of coding standards"
+	-@echo "   lint_permon - run lint on the source code, including its embedded documentation"
+	-@echo "     Run \"${OMAKE} help-lint_permon\" for lint options"
+	-@echo "   "
+	-@echo "Building website: (run in the doc directory)"
+	-@cd doc && ${OMAKE} help
+	-@echo "   "
 
 help-test:
-	-@echo "Basic test usage:"
-	-@echo "   make -f ${makefile} test <options>"
+	-@echo "Test usage:"
+	-@echo "   ${OMAKE} test <options>"
 	-@echo
 	-@echo "Options:"
 	-@echo "  NO_RM=1           Do not remove the executables after running"
@@ -337,47 +346,48 @@ help-test:
 	-@echo "  OUTPUT=1          Show only the errors on stdout"
 	-@echo "  ALT=1             Replace 'alt' output in PETSC_DIR source tree (-M to test scripts)"
 	-@echo "  DIFF_NUMBERS=1    Diff the numbers in the output (-j to test scripts and petscdiff)"
+	-@echo "  CUDAMEMCHECK=1    Execute the tests using CUDA 'compute-sanitizer --tool memcheck' (-U to test scripts)"
+	-@echo "                    Use PETSC_CUDAMEMCHECK_COMMAND to change the executable to run and"
+	-@echo "                    PETSC_CUDAMEMCHECK_ARGS to change the arguments (note: both"
+	-@echo "                    cuda-memcheck and compute-sanitizer are supported)"
 	-@echo "  VALGRIND=1        Execute the tests using valgrind (-V to test scripts)"
+	-@echo "  DEBUG=1           Launch tests in the debugger (-d to the scripts)"
 	-@echo "  NP=<num proc>     Set a number of processors to pass to scripts."
 	-@echo "  FORCE=1           Force SKIP or TODO tests to run"
-	-@echo "  PRINTONLY=1       Print the command, but do not run.  For loops print first command"
+	-@echo "  PRINTONLY=1       Compile the tests but do not run, print the command to run. For loops print first command"
 	-@echo "  TIMEOUT=<time>    Test timeout limit in seconds (default in config/petsc_harness.sh)"
 	-@echo "  TESTDIR='tests'   Subdirectory where tests are run ($${PETSC_DIR}/$${PETSC_ARCH}/$${TESTDIR}"
 	-@echo "                    or $${PREFIX_DIR}/$${TESTDIR}"
 	-@echo "                    or $${PREFIX_DIR}/share/petsc/examples/$${TESTDIR})"
 	-@echo "  TESTBASE='tests'   Subdirectory where tests are run ($${PETSC_DIR}/$${PETSC_ARCH}/$${TESTDIR}"
 	-@echo "  OPTIONS='<args>'  Override options to scripts (-a to test scripts)"
-	-@echo "  EXTRA_OPTIONS='<args>'  Add options to scripts (-e to test scripts)"
+	-@echo "  EXTRA_OPTIONS_INITIAL='<args>' Add initial options to scripts (-e to test scripts)"
+	-@echo "  EXTRA_OPTIONS='<args>' Add final options to scripts (-E to test scripts)"
 	-@echo
-	-@echo "Tests can be generated by searching:"
-	-@echo "  Percent is a wildcard (only one allowed):"
-	-@echo "    make -f ${makefile} test search=sys%ex2"
-	-@echo
-	-@echo "  To match internal substrings (matches *ex2*):"
-	-@echo "    make -f ${makefile} test searchin=ex2"
-	-@echo
-	-@echo "  Search and searchin can be combined:"
-	-@echo "    make -f ${makefile} test search='sys%' searchin=ex2"
-	-@echo
-	-@echo "  To match patterns in the arguments:"
-	-@echo "    make -f ${makefile} test argsearch=cuda"
-	-@echo
-	-@echo "  For general glob-style searching using python:"
-	-@echo "   NOTE: uses shell which is possibly slower and more brittle"
-	-@echo "    make -f ${makefile} test globsearch='sys*ex2*'"
-	-@echo
-	-@echo "  To re-run the last tests which failed:"
-	-@echo "    make -f ${makefile} test test-fail='1'"
+	-@echo "Tests can be generated by searching with multiple methods"
+	-@echo "  For general searching (using config/query_tests.py):"
+	-@echo "    ${OMAKE} test search='tutorials*ex2*'"
+	-@echo "   or the shortcut using s"
+	-@echo "    ${OMAKE} test s='tutorials*ex2*'"
+	-@echo "  You can also use the full path to a file directory"
+	-@echo "    ${OMAKE} test s='src/tutorials/'"
+	-@echo "   or a file"
+	-@echo "    ${OMAKE} test s='src/tutorials/ex1.c'"
 	-@echo
 	-@echo "  To search for fields from the original test definitions:"
-	-@echo "    make -f ${makefile} test query='requires' queryval='*MPI_PROCESS_SHARED_MEMORY*'"
+	-@echo "    ${OMAKE} test query='requires' queryval='*MPI_PROCESS_SHARED_MEMORY*'"
+	-@echo "   or the shortcut using q and qv"
+	-@echo "    ${OMAKE} test q='requires' qv='*MPI_PROCESS_SHARED_MEMORY*'"
+	-@echo "  To filter results from other searches, use searchin"
+	-@echo "    ${OMAKE} test s='src/tutorials' searchin='*options*'"
+	-@echo
+	-@echo "  To re-run the last tests which failed:"
+	-@echo "    ${OMAKE} test test-fail='1'"
 	-@echo
 	-@echo "  To see which targets match a given pattern (useful for doing a specific target):"
-	-@echo "    make -f ${makefile} print-test search=sys%"
-	-@echo "  which is equivalent to:"
-	-@echo "    make -f ${makefile} print VAR=TESTTARGETS search='sys%'"
+	-@echo "    ${OMAKE} print-test search='tutorials*'"
 	-@echo
 	-@echo "  To build an executable, give full path to location:"
-	-@echo '    make -f ${makefile} $${PETSC_ARCH}/tests/sys/tests/ex1'
+	-@echo '    ${OMAKE} $${PETSC_ARCH}/tests/tutorials/ex1'
 	-@echo "  or make the test with NO_RM=1"
 	-@echo

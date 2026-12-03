@@ -1,0 +1,9 @@
+/_build*
+
+# Populated during docs build
+/manualpages/*/*.md
+/manualpages/singleindex.md
+/manualpages/help.html
+/manualpages/manualpages.cit
+/manualpages/concepts
+/manualpages/htmlmap*

@@ -3,7 +3,12 @@
 
 #
 # Basic targets to build PERMON library
-permon-all: permon_chk_all
+.PHONY: permon-all permon-all-local chk_all_permon chk_permon_pkg_dir chk_permon_petsc_dir_exists chk_permon_petsc_dir chklib_dir \
+        libs_permon deletelibs allclean info_permon docs alldoc alldocclean \
+        getversion_permon getlinklibs_permon getincludedirs_permon branch-review checkgitclean checkclangformat \
+        checkbadsource checkbadSource checkclangformatversion_permon clangformat_permon lint_permon help-lint_permon gcov mergegcov
+
+permon-all: chk_all_permon
 	@mkdir -p ./${PETSC_ARCH}/lib/permon/conf
 	${OMAKE_PRINTDIR} PETSC_ARCH=${PETSC_ARCH} PETSC_DIR=${PETSC_DIR} PERMON_DIR=${PERMON_DIR} PERMON_PKG_DIR=${PERMON_PKG_DIR} permon-all-local 2>&1 | tee ${PERMON_LOG};
 	@grep -E -i "( error | error: |no such file or directory)" ${PERMON_LOG} | tee ${PERMON_ERRLOG} > /dev/null
@@ -18,14 +23,14 @@ permon-all: permon_chk_all
  echo "=========================================" | tee -a ${PERMON_LOG}; \
 	 fi
 
-permon-all-local: permon_info permon_libs
+permon-all-local: info_permon libs_permon
 
-permon_chk_all: chk_permon_pkg_dir chk_permon_petsc_dir chklib_dir
+chk_all_permon: chk_permon_pkg_dir chk_permon_petsc_dir chklib_dir
 
 #
 # Builds the PERMON library using PETSc GNU Make parallel buildsystem
 #
-permon_libs:
+libs_permon:
 				+@r=`echo "${MAKEFLAGS}" | grep ' -j'`; \
         if [ "$$?" = 0 ]; then make_j=""; else make_j="-j${MAKE_NP}"; fi; \
         r=`echo "${MAKEFLAGS}" | grep ' -l'`; \
@@ -49,7 +54,7 @@ chklib_dir:
 #
 # Check if PETSC_DIR variable specified is valid
 #
-chk_permon_petsc_dir:
+chk_permon_petsc_dir_exists:
 	@if [ -z ${PETSC_DIR} ]; then \
           printf ${PETSC_TEXT_HILIGHT}"*************************ERROR**************************************\n"; \
 	  echo "PETSC_DIR not specified!"; \
@@ -62,6 +67,8 @@ chk_permon_petsc_dir:
 	  echo "Note you need to use / to separate directories, not \\"; \
           printf "********************************************************************"${PETSC_TEXT_NORMAL}"\n"; \
     false; fi
+
+chk_permon_petsc_dir: chk_permon_petsc_dir_exists
 	@if [ ! -f ${PETSC_DIR}/${PETSC_ARCH}/lib/lib*petsc*.a ] && [ ! -f ${PETSC_DIR}/${PETSC_ARCH}/lib/lib*petsc*.${SL_LINKER_SUFFIX} ]; then \
           printf ${PETSC_TEXT_HILIGHT}"*************************ERROR**************************************\n"; \
 	  echo "Given PETSC_DIR=${PETSC_DIR} and PETSC_ARCH=${PETSC_ARCH}"; \
@@ -101,7 +108,7 @@ chk_permon_pkg_dir:
 #
 # Prints information about the system and version of PERMON being compiled
 #
-permon_info:
+info_permon:
 	-@echo "=========================================="
 	-@echo Starting on `hostname` at `date`
 	-@echo Machine characteristics: `uname -a`
@@ -127,120 +134,14 @@ permon_info:
 	-@echo "Using MAKEFLAGS: -j$(MAKE_NP) -l$(MAKE_LOAD) $(MAKEFLAGS)"
 	-@echo "=========================================="
 
-# Builds all the documentation
-alldoc: alldoc1 alldoc2
+# Builds all the documentation (website)
+docs:
+	cd doc; ${OMAKE_SELF} docs PERMON_PKG_DIR=${PERMON_PKG_DIR} PERMON_DIR=${PERMON_DIR} PETSC_DIR=${PETSC_DIR} $(if ${PETSC_ARCH},PETSC_ARCH=${PETSC_ARCH})
 
-# Build everything that goes into 'doc' dir except html sources
-alldoc1: chk_loc deletemanualpages
-	-${OMAKE} ACTION=manualpages_buildcite tree_basic LOC=${LOC}
-	-@sed -e s%man+../%man+manualpages/% ${LOC}/docs/manualpages/manualpages.cit > ${LOC}/docs/manualpages/htmlmap
-	-@cat ${PETSC_DIR}/src/docs/mpi.www.index >> ${LOC}/docs/manualpages/htmlmap
-	-${OMAKE} ACTION=permon_manualpages tree_basic LOC=${LOC}
-	-${PYTHON} ${PETSC_DIR}/lib/petsc/bin/maint/wwwindex.py ${PERMON_PKG_DIR} ${LOC}
-	-${OMAKE} ACTION=permon_manexamples tree_basic LOC=${LOC}
+alldoc: docs
 
-# Builds .html versions of the source
-alldoc2: chk_loc
-	-${OMAKE} ACTION=permon_html PETSC_DIR=${PETSC_DIR} alltree LOC=${LOC}
-
-# Deletes documentation
-alldocclean: deletemanualpages allcleanhtml
-deletemanualpages: chk_loc
-	-@if [ -d ${LOC} -a -d ${LOC}/docs/manualpages ]; then \
-          find ${LOC}/docs/manualpages -type f -name "*.html" -exec ${RM} {} \; ;\
-          ${RM} ${LOC}/docs/manualpages/manualpages.cit ;\
-        fi
-allcleanhtml:
-	-${OMAKE} ACTION=cleanhtml PETSC_DIR=${PETSC_DIR} alltree
-
-permon_manualpages:
-	-@if [ "${MANSEC}" != "" ] ; then \
-	DOCTEXT_PATH=${PETSC_DIR}/src/docs/tex/doctext; export DOCTEXT_PATH; \
-	${DOCTEXT} -html \
-	-mpath ${LOC}/docs/manualpages/${MANSEC} -heading PERMON \
-	-defn ${PETSC_DIR}/src/docs/tex/doctext/html.def \
-	-locdir ${LOCDIR} -mapref ${LOC}/docs/manualpages/manualpages.cit \
-	${SOURCEC} ${SOURCEH}; \
-	chmod -f g+w ${LOC}/docs/manualpages/${MANSEC}/*; fi
-
-permon_manexamples:
-	-@base=`basename ${LOCDIR}`; \
-        if [ "$${base}" = "tutorials" ] ; then \
-          echo "Generating manual example links" ; \
-          for i in ${EXAMPLESC} ${EXAMPLESF} foo ; do \
-            if [ "$$i" != "foo" ] ; then \
-              a=`cat $$i | ${MAPNAMES} -map ${LOC}/docs/manualpages/manualpages.cit \
-                   -printmatch -o /dev/null | sort | uniq` ;  \
-              for j in $$a ; do \
-                b=`ls ${LOC}/docs/manualpages/*/$${j}.html | cut -f9` ; \
-                l=`grep -e tutorials -e nlevp $${b} | wc -l`; \
-                if [ $$l -le 10 ] ; then \
-                  if [ $$l -eq 0 ] ; then \
-                    echo "<P><H3><FONT COLOR=\"#883300\">Examples</FONT></H3>" >> $$b; \
-                  fi; \
-                  echo  "<A HREF=\"../../../BB\">BB</A><BR>" | sed s?BB?${LOCDIR}$$i.html?g >> $$b; \
-                  grep -v /BODY $$b > ltmp; \
-                  echo "</BODY></HTML>" >> ltmp; \
-                  mv -f ltmp $$b; \
-                fi; \
-              done; \
-            fi; \
-	  done; \
-        fi
-
-permon_html: chk_c2html
-	-@sed -e s?man+../?man+ROOT/docs/manualpages/? ${LOC}/docs/manualpages/manualpages.cit > /tmp/$$USER.htmlmap
-	-@cat ${PETSC_DIR}/src/docs/mpi.www.index >> /tmp/$$USER.htmlmap
-	-@ROOT=`echo ${LOCDIR} | sed -e s?/[a-z]*?/..?g -e s?src/??g -e s?include/??g` ;\
-          loc=`pwd | sed -e s?\$${PETSC_DIR}?$${LOC}/?g -e s?/disks??g`;  \
-          ${MKDIR} -p $${loc} ;\
-          for i in ${SOURCEC} ${SOURCEF} ${SOURCEH} ${EXAMPLESC} ${EXAMPLESF} ${EXAMPLESCH} ${EXAMPLESFH} ${EXAMPLESMATLAB} foo ; do\
-	    if [ -f $$i ]; then \
-              iroot=`echo $$i | sed -e "s?[a-z.]*/??g"`;\
-              IROOT=`echo $${i} | sed -e s?[.][.]??g` ;\
-              if [ "$${IROOT}" != "$${i}" ] ; then \
-                IROOT=".."; \
-              else \
-                IROOT=$${ROOT};\
-              fi;\
-              ${RM} $${loc}/$$i.html; \
-              echo "<center><a href=\"$${iroot}\">Actual source code: $${iroot}</a></center><br>" > $${loc}/$$i.html; \
-              sed -e "s/CHKERRQ(ierr);//g" -e "s/PetscFunctionReturn(0)/return(0)/g"  \
-              -e "s/ierr [ ]*= //g"  $$i | ${C2HTML} -n  | ${PETSC_DIR}/lib/petsc/bin/maint/fixinclude $$i $${ROOT} | \
-              grep -E -v '(PetscValid|PetscFunctionBegin|PetscCheck|PetscErrorCode ierr;|#if !defined\(__|#define __|#undef __|EXTERN_C )' | \
-              ${MAPNAMES} -map /tmp/$$USER.htmlmap -inhtml | sed -e s?ROOT?$${IROOT}?g >> $${loc}/$$i.html ; \
-	    fi; \
-         done
-	-@ROOT=`echo ${LOCDIR} | sed -e s?/[a-z]*?/..?g -e s?src/??g -e s?include/??g` ;\
-          loc=`pwd | sed -e s?\$${PETSC_DIR}?$${LOC}/?g -e s?/disks??g`; ${RM} $${loc}/index.html; \
-          cat ${PERMON_PKG_DIR}/src/docs/manualpages-sec/header_${MANSEC} | sed -e "s?<A HREF=\"PERMON_DIR[a-z/]*\">Examples</A>?<A HREF=\"$${ROOT}/docs/manualpages/${MANSEC}\">Manual pages</A>?g" -e "s?PERMON_DIR?$${ROOT}/?g"> $${loc}/index.html; \
-          echo "<p>" >> $${loc}/index.html
-	-@loc=`pwd | sed -e s?\$${PETSC_DIR}?$${LOC}/?g -e s?/disks??g`;\
-            if [ "${EXAMPLESC}" != "" ] ; then \
-               for file in ${EXAMPLESC} foo ; do \
-		if [ -f $$file ]; then \
-                   cmess=`grep "static char help" $${file} | cut -d\" -f2 | cut -d\. -f1`; \
-                   echo "<a href=\"$${file}.html\">$${file}: $${cmess}</a><br>" >> $${loc}/index.html;\
-		fi; \
-               done ;\
-            else \
-               for file in ${DIRS} foo; do \
-		 if [ -d $$file ]; then \
-                   echo "<a href=\"$${file}/\">$${file}/</a><br>" >> $${loc}/index.html; \
-		 fi; \
-               done; \
-               echo " " >> $${loc}/index.html; \
-               for file in ${SOURCEH} ${SOURCEC} ${SOURCEF} foo ; do \
-		 if [ -f $$file ]; then \
-                   echo "<a href=\"$${file}.html\">$${file}</a><br>" >> $${loc}/index.html; \
-		 fi; \
-               done; \
-            fi ;\
-            echo " " >> $${loc}/index.html; \
-            echo "<a href=\"makefile.html\">makefile</a><br>" >> $${loc}/index.html
-	-@loc=`pwd | sed -e s?\$${PETSC_DIR}?$${LOC}/?g -e s?/disks??g`;  \
-	   echo "$${loc}"; cat makefile | ${C2HTML}  | ${MAPNAMES} -map /tmp/$$USER.htmlmap -inhtml > $${loc}/makefile.html
-	-@${RM} /tmp/$$USER.htmlmap tmp
+alldocclean:
+	cd doc; ${OMAKE_SELF} clean PERMON_PKG_DIR=${PERMON_PKG_DIR} PERMON_DIR=${PERMON_DIR} PETSC_DIR=${PETSC_DIR} $(if ${PETSC_ARCH},PETSC_ARCH=${PETSC_ARCH})
 
 
 # Check that source code does not violate basic PETSc coding standards
@@ -252,14 +153,55 @@ checkbadSource: chk_permon_petsc_dir
 # TODO use PETSc clanformat rules when new clang-format releases seem to make only minor formatting changes
 # Check the version of clang-format - this rule is here to freeze the clang-format version independent of PETSc
 # The variables are defined in ${PETSC_DIR}/lib/petsc/conf/rules_util.mk included below
-permon_checkclangformatversion:
+checkclangformatversion_permon:
 	@version=`${PETSCCLANGFORMAT} --version | cut -d" " -f3 | cut -d"." -f 1` ;\
          if [ "$$version" = "version" ]; then version=`${PETSCCLANGFORMAT} --version | cut -d" " -f4 | cut -d"." -f 1`; fi;\
-         if [ $$version != 19 ]; then echo "Require clang-format version 19! Currently used ${PETSCCLANGFORMAT} version is $$version" ;false ; fi
+         if [ $$version != 19 ]; then echo "Require clang-format version 19! Currently used ${PETSCCLANGFORMAT} version is $$version. Specify a correct version binary path in PETSCCLANGFORMAT variable" ;false ; fi
 
 # Format all the source code in the given directory and down according to the file $PERMON_DIR/.clang_format
-permonclangformat: permon_checkclangformatversion chk_permon_petsc_dir
+clangformat_permon: checkclangformatversion_permon chk_permon_petsc_dir
 	-@git --no-pager ls-files -z ${GITCFSRC} | xargs -0 -P $(MAKE_NP) -L 10 ${PETSCCLANGFORMAT} -i
+
+checkgitclean:
+	@if ! git diff --quiet HEAD; then \
+          echo "Git repository has uncommitted changes, cannot run checkclangformat"; \
+          git status -s --untracked-files=no; \
+          false; \
+        fi
+
+checkclangformat: checkclangformatversion_permon checkgitclean clangformat_permon
+	@if ! git diff --quiet HEAD; then \
+          printf "The current commit has C/C++ source code formatting problems\n"; \
+          printf "Please run 'git diff HEAD' to check\n"; \
+          git diff --stat HEAD; \
+          false; \
+        fi
+
+lint_permon:
+	${PYTHON} ${PERMON_DIR}/lib/permon/bin/maint/permonClangLinter.py --PETSC_DIR=${PETSC_DIR} --PETSC_ARCH=${PETSC_ARCH} --PERMON_DIR=${PERMON_DIR} --PERMON_PKG_DIR=${PERMON_PKG_DIR} --verbose=${V} --apply-patches=${REPLACE} $(LINTER_OPTIONS) ${DIRECTORY}
+
+help-lint_permon:
+	@${PYTHON} ${PERMON_DIR}/lib/permon/bin/maint/permonClangLinter.py --help
+	-@echo "Basic usage:"
+	-@echo "   make lint_permon <options> [DIRECTORY=directory]"
+	-@echo
+	-@echo "Options:"
+	-@echo "  V=[0, 1, 2, 3]                        Enable increasingly verbose output"
+	-@echo "  REPLACE=[1, 0]                        Enable or disable applying patches"
+	-@echo "  LINTER_OPTIONS=\"--opt1 --opt2 ...\"    See above for available options"
+	-@echo
+
+getversion_permon:
+	-@git -C ${PERMON_PKG_DIR} describe --tags --always
+
+getlinklibs_permon:
+	-@echo ${PERMON_PKG_LIB}
+
+getincludedirs_permon:
+	-@echo ${PERMON_PKG_CC_INCLUDES}
+
+branch-review:
+	+${OMAKE} -f ${PETSC_DIR}/lib/petsc/conf/rules_gm.mk branch-review
 
 # include PETSc rules and rules_util at the end only if rules and petscrules files exist
 # - this is checked by the chk_permon_petsc_dir rule

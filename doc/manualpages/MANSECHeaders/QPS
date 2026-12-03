@@ -1,0 +1,5 @@
+# Quadratic Programming Solvers (QPS)
+
+The `QPS` component provides scalable Quadratic Programming problem solvers (such as MPGP, MPRGP, SMALXE, PCPG) and interfaces to `KSP`, `PC`, and `Tao`.
+
+<A HREF="PETSC_DOC_OUT_ROOT_PLACEHOLDER/src/tutorials/index.html">Examples</A><BR>
