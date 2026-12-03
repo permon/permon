@@ -1,0 +1,6 @@
+r = ||max(h(x),0)||      = 0.00e+00    r/||b|| = 0.00e+00
+r = ||min(lambda_q,0)||  not available
+r = |lambda_q'*h(x)|     not available
+r = ||max(h(x),0)||      = 0.00e+00    r/||b|| = 0.00e+00
+r = ||min(lambda_q,0)||  = 0.00e+00    r/||b|| = 0.00e+00
+r = |lambda_q'*h(x)|     = 0.00e+00    r/||b|| = 0.00e+00
