@@ -323,7 +323,8 @@ Parameters:
 PetscErrorCode QPSSetup_MPGP(QPS qps)
 {
   QPS_MPGP *mpgp = (QPS_MPGP *)qps->data;
-  Vec       lb, ub;
+  QPC       qpc;
+  PetscBool islinear = PETSC_TRUE, issubsymmetric = PETSC_TRUE;
 
   PetscFunctionBegin;
   /* set the number of working vectors */
@@ -339,17 +340,18 @@ PetscErrorCode QPSSetup_MPGP(QPS qps)
     PetscCall(QPSSetWorkVecs(qps, 7));
   }
 
-  PetscCall(QPGetBox(qps->solQP, NULL, &lb, &ub));
-  if (mpgp->bchop_tol) {
-    if (lb) PetscCall(VecFilter(lb, mpgp->bchop_tol));
-    if (ub) PetscCall(VecFilter(ub, mpgp->bchop_tol));
+  PetscCall(QPGetQPC(qps->solQP, &qpc));
+  if (qpc) {
+    PetscCall(QPCIsLinear(qpc, &islinear));
+    PetscCall(QPCIsSubsymmetric(qpc, &issubsymmetric));
+    if (mpgp->bchop_tol) PetscCall(QPCFilter(qpc, mpgp->bchop_tol));
   }
 
   switch (mpgp->exptype) {
   case QPS_MPGP_EXPANSION_STD:
     mpgp->expdirection = qps->work[6]; /* gr */
     mpgp->explengthvec = qps->work[6];
-    if (mpgp->explengthtype == QPS_MPGP_EXPANSION_LENGTH_FIXED) { mpgp->expproject = PETSC_FALSE; }
+    if (mpgp->explengthtype == QPS_MPGP_EXPANSION_LENGTH_FIXED && islinear) mpgp->expproject = PETSC_FALSE;
     break;
   case QPS_MPGP_EXPANSION_GF:
     mpgp->expdirection = qps->work[1]; /* gf */
@@ -380,7 +382,7 @@ PetscErrorCode QPSSetup_MPGP(QPS qps)
   /* initialize alpha */
   if (mpgp->alpha_type == QPS_ARG_MULTIPLE) {
     if (mpgp->maxeig == PETSC_DECIDE) { PetscCall(MatGetMaxEigenvalue(qps->solQP->A, NULL, &mpgp->maxeig, mpgp->maxeig_tol, mpgp->maxeig_iter)); }
-    if (mpgp->alpha_user == PETSC_DECIDE) { mpgp->alpha_user = 2.0; }
+    if (mpgp->alpha_user == PETSC_DECIDE) mpgp->alpha_user = issubsymmetric ? 1.9 : 0.9;
     PetscCall(PetscInfo(qps, "maxeig     = %.8e\n", (double)mpgp->maxeig));
     PetscCall(PetscInfo(qps, "alpha_user = %.8e\n", (double)mpgp->alpha_user));
     mpgp->alpha = mpgp->alpha_user / mpgp->maxeig;
@@ -425,8 +427,9 @@ PetscErrorCode QPSSolve_MPGP(QPS qps)
   PetscInt nprop = 0; /* ... proportional step counter        */
   PetscInt nexp  = 0; /* ... expansion step counter           */
 
-  PetscInt nfinc = 0; /* ... functional increase counter      */
-  PetscInt nfall = 0; /* ... fallback step counter            */
+  PetscInt  nfinc = 0; /* ... functional increase counter      */
+  PetscInt  nfall = 0; /* ... fallback step counter            */
+  PetscBool islinear;
 
   PetscFunctionBegin;
   /* set working vectors */
@@ -451,7 +454,8 @@ PetscErrorCode QPSSolve_MPGP(QPS qps)
   gamma2 = mpgp->gamma * mpgp->gamma;
 
   PetscCall(QPSGetSolvedQP(qps, &qp));
-  PetscCall(QPGetQPC(qp, &qpc));          /* get constraints */
+  PetscCall(QPGetQPC(qp, &qpc)); /* get constraints */
+  PetscCall(QPCIsLinear(qpc, &islinear));
   PetscCall(QPGetSolutionVector(qp, &x)); /* get the solution vector */
   PetscCall(QPGetOperator(qp, &A));       /* get hessian matrix */
   PetscCall(QPGetRhs(qp, &b));            /* get right-hand side vector */
@@ -582,20 +586,31 @@ PetscErrorCode QPSSolve_MPGP(QPS qps)
       nprop++; /* increase proportioning step counter */
       mpgp->currentStepType = 'p';
 
-      PetscCall(VecCopy(gc, p));    /* p=gc           */
-      PetscCall(MatMult(A, p, Ap)); /* Ap=A*p */
-      nmv++;                        /* matrix multiplication counter */
+      if (islinear) {
+        PetscCall(VecCopy(gc, p));    /* p=gc           */
+        PetscCall(MatMult(A, p, Ap)); /* Ap=A*p */
+        nmv++;                        /* matrix multiplication counter */
 
-      /* compute step-size */
-      PetscCall(VecDotRealPart(p, Ap, &pAp)); /* pAp=p'*Ap       */
-      PetscCall(VecDotRealPart(g, p, &acg));  /* acg=g'*p        */
-      acg = acg / pAp;                        /* acg=acg/pAp     */
-      PetscCall(QPCFeas(qpc, x, p, &afeas));  /* finds max.feas.steplength */
-      if (acg > afeas) acg = afeas;
+        /* compute step-size */
+        PetscCall(VecDotRealPart(p, Ap, &pAp)); /* pAp=p'*Ap       */
+        PetscCall(VecDotRealPart(g, p, &acg));  /* acg=g'*p        */
+        acg = acg / pAp;                        /* acg=acg/pAp     */
+        PetscCall(QPCFeas(qpc, x, p, &afeas));  /* finds max.feas.steplength */
+        if (acg > afeas) acg = afeas;
 
-      /* make a step */
-      PetscCall(VecAXPY(x, -acg, p));  /* x=x-acg*p       */
-      PetscCall(VecAXPY(g, -acg, Ap)); /* g=g-acg*Ap      */
+        /* make a step */
+        PetscCall(VecAXPY(x, -acg, p));  /* x=x-acg*p       */
+        PetscCall(VecAXPY(g, -acg, Ap)); /* g=g-acg*Ap      */
+      } else {
+        PetscReal alpha_prop = (mpgp->alpha_type == QPS_ARG_MULTIPLE) ? (mpgp->alpha_user / mpgp->maxeig) : mpgp->alpha_user;
+
+        /* projected gradient step for nonlinear constraints */
+        PetscCall(VecAXPY(x, -alpha_prop, g)); /* x=x-alpha*g     */
+        PetscCall(QPCProject(qpc, x, x));      /* x=P(x)          */
+        PetscCall(MatMult(A, x, g));           /* g=A*x           */
+        nmv++;                                 /* matrix multiplication counter */
+        PetscCall(VecAXPY(g, -1.0, b));        /* g=g-b           */
+      }
       PetscCall(MPGPGrads(qps, x, g)); /* grad. splitting  gP,gf,gc */
 
       /* restart CG method */
@@ -660,10 +675,10 @@ PetscErrorCode QPSIsQPCompatible_MPGP(QPS qps, QP qp, PetscBool *flg)
   PetscCall(QPGetEq(qp, &Beq, &ceq));
   PetscCall(QPGetIneq(qp, &Bineq, &cineq));
   PetscCall(QPGetQPC(qp, &qpc));
-  if (Beq || ceq || Bineq || cineq) {
+  if (Beq || ceq || Bineq || cineq || !qpc) {
     *flg = PETSC_FALSE;
   } else {
-    PetscCall(PetscObjectTypeCompare((PetscObject)qpc, QPCBOX, flg));
+    PetscCall(PetscObjectTypeCompareAny((PetscObject)qpc, flg, QPCBOX, QPCQUADRATIC, ""));
   }
   PetscFunctionReturn(PETSC_SUCCESS);
 }
@@ -730,7 +745,7 @@ PetscErrorCode QPSViewConvergence_MPGP(QPS qps, PetscViewer v)
 
    Options Database Keys:
 +  -qps_mpgp_alpha_direct - true sets expansion step length value directly, false (default) multiplier (typical between (0,2]) for step length equal to reciprocal of maximal eigenvalue
-.  -qps_mpgp_alpha - fixed step length value for expansion, default: 2.0
+.  -qps_mpgp_alpha - fixed step length value for expansion, default: 1.9 for subsymmetric constraints, 0.9 otherwise
 .  -qps_mpgp_gamma - proportionality constant
 .  -qps_mpgp_maxeig - approximate maximum eigenvalue of the Hessian (automatically computed by default)
 .  -qps_mpgp_maxeig_tol - relative tolerance for power method to find approximate maximum eigenvalue of the Hessian
