@@ -48,6 +48,14 @@ PERMON_EXTERN PetscErrorCode QPCProject(QPC, Vec x, Vec Px);
 PERMON_EXTERN PetscErrorCode QPCGrads(QPC, Vec x, Vec g, Vec gf, Vec gc);
 PERMON_EXTERN PetscErrorCode QPCGradReduced(QPC qpc, Vec x, Vec gf, PetscReal alpha, Vec gr);
 PERMON_EXTERN PetscErrorCode QPCFeas(QPC, Vec x, Vec d, PetscReal *alpha);
+PERMON_EXTERN PetscErrorCode QPCDuplicate(QPC, QPC *);
+PERMON_EXTERN PetscErrorCode QPCFilter(QPC, PetscReal);
+PERMON_EXTERN PetscErrorCode QPCShift(QPC, Vec);
+PERMON_EXTERN PetscErrorCode QPCScale(QPC, PetscScalar);
+PERMON_EXTERN PetscErrorCode QPCAddLagrangianGradient(QPC, Vec, Vec, char[], size_t, PetscBool *);
+PERMON_EXTERN PetscErrorCode QPCComputeMultipliers(QPC, Vec, Vec);
+PERMON_EXTERN PetscErrorCode QPCMultipliersValid(QPC, PetscBool *);
+PERMON_EXTERN PetscErrorCode QPCScaleMultipliers(QPC, QPC, PetscScalar, PetscScalar);
 
 /* BOX */
 PERMON_EXTERN PetscErrorCode QPCCreateBox(MPI_Comm comm, IS is, Vec lb, Vec ub, QPC *qpc);

@@ -370,7 +370,7 @@ PetscErrorCode QPViewKKT(QP qp, PetscViewer viewer)
 @*/
 PetscErrorCode QPView(QP qp, PetscViewer viewer)
 {
-  Vec       b, cE, cI, lb, ub;
+  Vec       b, cE, cI;
   Mat       A, R, BE, BI;
   QPC       qpc;
   PetscBool iascii;
@@ -393,7 +393,6 @@ PetscErrorCode QPView(QP qp, PetscViewer viewer)
   PetscCall(QPGetOperator(qp, &A));
   PetscCall(QPGetOperatorNullSpace(qp, &R));
   PetscCall(QPGetRhs(qp, &b));
-  PetscCall(QPGetBox(qp, NULL, &lb, &ub));
   PetscCall(QPGetEq(qp, &BE, &cE));
   PetscCall(QPGetIneq(qp, &BI, &cI));
   PetscCall(QPGetQPC(qp, &qpc));
@@ -404,8 +403,6 @@ PetscErrorCode QPView(QP qp, PetscViewer viewer)
   PetscCall(QPView_PrintObjectLoaded(viewer, A, "Hessian"));
   PetscCall(QPView_PrintObjectLoaded(viewer, b, "linear term (right-hand-side)"));
   PetscCall(QPView_PrintObjectLoaded(viewer, R, "R (kernel of K)"));
-  PetscCall(QPView_PrintObjectLoaded(viewer, lb, "lower bounds"));
-  PetscCall(QPView_PrintObjectLoaded(viewer, ub, "upper bounds"));
   PetscCall(QPView_PrintObjectLoaded(viewer, BE, "linear eq. constraint matrix"));
   PetscCall(QPView_PrintObjectLoaded(viewer, cE, "linear eq. constraint RHS"));
   PetscCall(QPView_PrintObjectLoaded(viewer, BI, "linear ineq. constraint"));
@@ -415,12 +412,11 @@ PetscErrorCode QPView(QP qp, PetscViewer viewer)
   if (A) PetscCall(MatPrintInfo(A));
   if (b) PetscCall(VecPrintInfo(b));
   if (R) PetscCall(MatPrintInfo(R));
-  if (lb) PetscCall(VecPrintInfo(lb));
-  if (ub) PetscCall(VecPrintInfo(ub));
   if (BE) PetscCall(MatPrintInfo(BE));
   if (cE) PetscCall(VecPrintInfo(cE));
   if (BI) PetscCall(MatPrintInfo(BI));
   if (cI) PetscCall(VecPrintInfo(cI));
+  if (qpc) PetscCall(QPCView(qpc, viewer));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
@@ -659,32 +655,6 @@ PetscErrorCode QPComputeLagrangianGradient(QP qp, Vec x, Vec r, char *kkt_name_[
   PetscCall(MatMult(A, x, r));
   PetscCall(VecAXPY(r, -1.0, b)); /* r = A*x - b */
 
-  /* TODO: replace with QPC function */
-  {
-    Vec lb, ub;
-    Vec llb, lub;
-    IS  is;
-    QPC qpc;
-
-    PetscCall(QPGetBox(qp, &is, &lb, &ub));
-    PetscCall(QPGetQPC(qp, &qpc));
-    if (qpc) PetscCall(QPCBoxGetMultipliers(qpc, &llb, &lub));
-    if (lb) {
-      if (is) {
-        PetscCall(VecISAXPY(r, is, -1.0, llb));
-      } else {
-        PetscCall(VecAXPY(r, -1.0, llb));
-      }
-    }
-    if (ub) {
-      if (is) {
-        PetscCall(VecISAXPY(r, is, 1.0, lub));
-      } else {
-        PetscCall(VecAXPY(r, 1.0, lub));
-      }
-    }
-  }
-
   PetscCall(VecDuplicate(r, &Bt_lambda));
   if (qp->B) {
     PetscCall(VecIsInvalidated(qp->Bt_lambda, &flg));
@@ -727,21 +697,14 @@ PetscErrorCode QPComputeLagrangianGradient(QP qp, Vec x, Vec r, char *kkt_name_[
     }
   }
 endif:
-  if (avail) {
-    Vec lb, ub;
+  if (avail && qp->B) PetscCall(VecAXPY(r, 1.0, Bt_lambda)); /* r = r + Bt_lambda */
+  if (qp->qpc) {
+    PetscBool qpc_avail;
 
-    /* TODO: replace with QPC function */
-    PetscCall(QPGetBox(qp, NULL, &lb, &ub));
-    PetscCall(VecAXPY(r, 1.0, Bt_lambda)); /* r = r + Bt_lambda */
-    if (lb) {
-      if (kkt_name_) PetscCall(PetscStrlcat(kkt_name, " - lambda_lb", sizeof(kkt_name)));
-    }
-    if (ub) {
-      if (kkt_name_) PetscCall(PetscStrlcat(kkt_name, " + lambda_ub", sizeof(kkt_name)));
-    }
-  } else {
-    PetscCall(VecInvalidate(r));
+    PetscCall(QPCAddLagrangianGradient(qp->qpc, x, r, kkt_name_ ? kkt_name : NULL, sizeof(kkt_name), &qpc_avail));
+    if (!qpc_avail) avail = PETSC_FALSE;
   }
+  if (!avail) PetscCall(VecInvalidate(r));
   if (kkt_name_) PetscCall(PetscStrallocpy(kkt_name, kkt_name_));
   PetscCall(VecDestroy(&Bt_lambda));
   PetscFunctionReturn(PETSC_SUCCESS);
@@ -796,13 +759,10 @@ PetscErrorCode QPComputeMissingEqMultiplier(QP qp)
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
-PetscErrorCode QPComputeMissingBoxMultipliers(QP qp)
+PetscErrorCode QPComputeMissingQPCMultipliers(QP qp)
 {
-  Vec       lb, ub;
-  Vec       llb, lub;
-  IS        is;
-  Vec       r   = qp->xwork;
-  PetscBool flg = PETSC_FALSE, flg2 = PETSC_FALSE;
+  Vec       r = qp->xwork;
+  PetscBool valid, invalid;
   QP        qp_E;
   QPC       qpc;
 
@@ -810,52 +770,42 @@ PetscErrorCode QPComputeMissingBoxMultipliers(QP qp)
   PetscValidHeaderSpecific(qp, QP_CLASSID, 1);
   PetscCall(QPSetUp(qp));
 
-  PetscCall(QPGetBox(qp, &is, &lb, &ub));
   PetscCall(QPGetQPC(qp, &qpc));
-  if (qpc) PetscCall(QPCBoxGetMultipliers(qpc, &llb, &lub));
+  /* currently cannot handle BI together with QPC, leave multipliers untouched */
+  if (!qpc || qp->BI) PetscFunctionReturn(PETSC_SUCCESS);
 
-  if (lb) { PetscCall(VecIsInvalidated(llb, &flg)); }
-  if (ub) { PetscCall(VecIsInvalidated(lub, &flg2)); }
-  if (!lb && !ub) PetscFunctionReturn(PETSC_SUCCESS);
-  if (!flg && !flg2) PetscFunctionReturn(PETSC_SUCCESS);
-
-  /* currently cannot handle this situation, leave multipliers untouched */
-  if (qp->BI) PetscFunctionReturn(PETSC_SUCCESS);
+  PetscCall(QPCMultipliersValid(qpc, &valid));
+  if (valid) PetscFunctionReturn(PETSC_SUCCESS);
 
   PetscCall(QPDuplicate(qp, QP_DUPLICATE_COPY_POINTERS, &qp_E));
   PetscCall(QPCDestroy(&qp_E->qpc));
   PetscCall(QPComputeLagrangianGradient(qp_E, qp->x, r, NULL));
   PetscCall(QPDestroy(&qp_E));
 
-  if (lb) {
-    if (is) {
-      PetscCall(VecISCopy(r, is, SCATTER_REVERSE, llb));
-    } else {
-      PetscCall(VecCopy(r, llb));
-    }
-  }
-  if (ub) {
-    if (is) {
-      PetscCall(VecISCopy(r, is, SCATTER_REVERSE, lub));
-    } else {
-      PetscCall(VecCopy(r, lub));
-    }
-    PetscCall(VecScale(lub, -1.0));
-  }
-  if (lb && ub) {
-    Vec lambdawork;
-    PetscCall(VecDuplicate(llb, &lambdawork));
-    PetscCall(VecZeroEntries(lambdawork));
-    PetscCall(VecPointwiseMax(llb, llb, lambdawork));
-    PetscCall(VecPointwiseMax(lub, lub, lambdawork));
-    PetscCall(VecDestroy(&lambdawork));
-  }
+  PetscCall(VecIsInvalidated(r, &invalid));
+  if (invalid) PetscFunctionReturn(PETSC_SUCCESS);
 
+  PetscCall(QPCComputeMultipliers(qpc, qp->x, r));
   {
     const char *name_qp;
+
     PetscCall(PetscObjectGetName((PetscObject)qp, &name_qp));
-    PetscCall(PetscInfo(qp, "missing lower bound con. multiplier computed for QP Object %s (#%" PetscInt_FMT " in chain, derived by %s)\n", name_qp, qp->id, qp->transform_name));
+    PetscCall(PetscInfo(qp, "missing QPC multipliers computed for QP Object %s (#%" PetscInt_FMT " in chain, derived by %s)\n", name_qp, qp->id, qp->transform_name));
   }
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+PetscErrorCode QPComputeMissingBoxMultipliers(QP qp)
+{
+  QPC       qpc;
+  PetscBool isbox;
+
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qp, QP_CLASSID, 1);
+  PetscCall(QPGetQPC(qp, &qpc));
+  if (!qpc) PetscFunctionReturn(PETSC_SUCCESS);
+  PetscCall(PetscObjectTypeCompare((PetscObject)qpc, QPCBOX, &isbox));
+  if (isbox) PetscCall(QPComputeMissingQPCMultipliers(qp));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
@@ -2214,10 +2164,14 @@ PetscErrorCode QPSetQPC(QP qp, QPC qpc)
 {
   PetscFunctionBegin;
   PetscValidHeaderSpecific(qp, QP_CLASSID, 1);
-  if (qpc) PetscValidHeaderSpecific(qpc, QPC_CLASSID, 2);
+  if (qpc) {
+    PetscValidHeaderSpecific(qpc, QPC_CLASSID, 2);
+    PetscCheckSameComm(qp, 1, qpc, 2);
+    PetscCall(PetscObjectReference((PetscObject)qpc));
+  }
   PetscCall(QPCDestroy(&qp->qpc));
   qp->qpc = qpc;
-  PetscCall(PetscObjectReference((PetscObject)qpc));
+  if (qp->changeListener) PetscCall((*qp->changeListener)(qp));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 

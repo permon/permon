@@ -630,3 +630,222 @@ PetscErrorCode QPCGradReduced(QPC qpc, Vec x, Vec gf, PetscReal alpha, Vec gr)
   PetscCall(QPCRestoreSubvector(qpc, gr, &gr_sub));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
+
+/*@
+  QPCDuplicate - Duplicates a `QPC` object with deep-copied constraint data and fresh invalidated multipliers.
+
+  Collective
+
+  Input Parameter:
+. qpc - the `QPC` to duplicate
+
+  Output Parameter:
+. newqpc - pointer to the duplicated `QPC`
+
+  Level: developer
+
+.seealso: `QPCCreate()`, `QPCDestroy()`
+@*/
+PetscErrorCode QPCDuplicate(QPC qpc, QPC *newqpc)
+{
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qpc, QPC_CLASSID, 1);
+  PetscAssertPointer(newqpc, 2);
+  PetscUseTypeMethod(qpc, duplicate, newqpc);
+  (*newqpc)->astol = qpc->astol;
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+/*@
+  QPCFilter - Filters small constraint boundary values (sets values with magnitude <= tol to zero).
+
+  Collective
+
+  Input Parameters:
++ qpc - the `QPC`
+- tol - filter tolerance
+
+  Level: developer
+
+.seealso: `VecFilter()`
+@*/
+PetscErrorCode QPCFilter(QPC qpc, PetscReal tol)
+{
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qpc, QPC_CLASSID, 1);
+  PetscValidLogicalCollectiveReal(qpc, tol, 2);
+  PetscTryTypeMethod(qpc, filter, tol);
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+/*@
+  QPCShift - Shifts the constraint feasible set by subtracting `shift` (for variable substitution $x = \bar{x} + \text{shift}$).
+
+  Collective
+
+  Input Parameters:
++ qpc   - the `QPC`
+- shift - shift vector in the full variable space
+
+  Level: developer
+
+.seealso: `QPTHomogenizeEq()`, `QPCScale()`
+@*/
+PetscErrorCode QPCShift(QPC qpc, Vec shift)
+{
+  Vec shift_sub;
+
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qpc, QPC_CLASSID, 1);
+  PetscValidHeaderSpecific(shift, VEC_CLASSID, 2);
+  PetscCheckSameComm(qpc, 1, shift, 2);
+  PetscCall(QPCGetSubvector(qpc, shift, &shift_sub));
+  PetscUseTypeMethod(qpc, shift, shift_sub);
+  PetscCall(QPCRestoreSubvector(qpc, shift, &shift_sub));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+/*@
+  QPCScale - Scales the constraint feasible set for variable scaling $x_{\text{new}} = \text{scale} \cdot x$.
+
+  Collective
+
+  Input Parameters:
++ qpc   - the `QPC`
+- scale - scaling factor
+
+  Level: developer
+
+.seealso: `QPTScaleObjectiveByScalar()`, `QPCScaleMultipliers()`
+@*/
+PetscErrorCode QPCScale(QPC qpc, PetscScalar scale)
+{
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qpc, QPC_CLASSID, 1);
+  PetscValidLogicalCollectiveScalar(qpc, scale, 2);
+  PetscUseTypeMethod(qpc, scale, scale);
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+/*@
+  QPCAddLagrangianGradient - Adds the constraint multiplier contribution $(\nabla h(x))^T \lambda$ to the Lagrangian gradient `r`.
+
+  Collective
+
+  Input Parameters:
++ qpc          - the `QPC`
+. x            - primal variable vector
+- kkt_name_len - buffer length of `kkt_name` (ignored if `kkt_name` is `NULL`)
+
+  Input/Output Parameters:
++ r        - Lagrangian gradient vector updated in-place when multipliers are valid
+- kkt_name - optional string buffer to append the symbolic constraint term name (may be `NULL`)
+
+  Output Parameter:
+. avail - `PETSC_TRUE` if multipliers were valid and added to `r`, `PETSC_FALSE` otherwise
+
+  Level: developer
+
+.seealso: `QPComputeLagrangianGradient()`, `QPCComputeMultipliers()`
+@*/
+PetscErrorCode QPCAddLagrangianGradient(QPC qpc, Vec x, Vec r, char kkt_name[], size_t kkt_name_len, PetscBool *avail)
+{
+  Vec x_sub, r_sub;
+
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qpc, QPC_CLASSID, 1);
+  PetscValidHeaderSpecific(x, VEC_CLASSID, 2);
+  PetscValidHeaderSpecific(r, VEC_CLASSID, 3);
+  PetscAssertPointer(avail, 6);
+  PetscCall(QPCGetSubvector(qpc, x, &x_sub));
+  PetscCall(QPCGetSubvector(qpc, r, &r_sub));
+  PetscUseTypeMethod(qpc, addlagrangiangradient, x_sub, r_sub, kkt_name, kkt_name_len, avail);
+  PetscCall(QPCRestoreSubvector(qpc, x, &x_sub));
+  PetscCall(QPCRestoreSubvector(qpc, r, &r_sub));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+/*@
+  QPCComputeMultipliers - Computes Lagrange multipliers associated with the constraints from primal solution `x` and gradient `g`.
+
+  Collective
+
+  Input Parameters:
++ qpc - the `QPC`
+. x   - primal solution vector
+- g   - Lagrangian gradient without the `QPC` term (e.g., $A x - b + B_E^T \lambda_E$)
+
+  Level: developer
+
+.seealso: `QPComputeMissingQPCMultipliers()`, `QPCMultipliersValid()`
+@*/
+PetscErrorCode QPCComputeMultipliers(QPC qpc, Vec x, Vec g)
+{
+  Vec x_sub, g_sub;
+
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qpc, QPC_CLASSID, 1);
+  PetscValidHeaderSpecific(x, VEC_CLASSID, 2);
+  PetscValidHeaderSpecific(g, VEC_CLASSID, 3);
+  PetscCall(QPCGetSubvector(qpc, x, &x_sub));
+  PetscCall(QPCGetSubvector(qpc, g, &g_sub));
+  PetscUseTypeMethod(qpc, computemultipliers, x_sub, g_sub);
+  PetscCall(QPCRestoreSubvector(qpc, x, &x_sub));
+  PetscCall(QPCRestoreSubvector(qpc, g, &g_sub));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+/*@
+  QPCMultipliersValid - Checks whether all constraint Lagrange multipliers are currently valid (not invalidated).
+
+  Not Collective
+
+  Input Parameter:
+. qpc - the `QPC`
+
+  Output Parameter:
+. valid - `PETSC_TRUE` if all constraint multipliers are valid, `PETSC_FALSE` otherwise
+
+  Level: developer
+
+.seealso: `QPCComputeMultipliers()`, `VecIsInvalidated()`
+@*/
+PetscErrorCode QPCMultipliersValid(QPC qpc, PetscBool *valid)
+{
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qpc, QPC_CLASSID, 1);
+  PetscAssertPointer(valid, 2);
+  if (!qpc->ops->multipliersvalid) {
+    *valid = PETSC_TRUE;
+  } else {
+    PetscUseTypeMethod(qpc, multipliersvalid, valid);
+  }
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+/*@
+  QPCScaleMultipliers - Copies Lagrange multipliers from `src` to `dst` and rescales them after `QPTScaleObjectiveByScalar()`.
+
+  Collective
+
+  Input Parameters:
++ src     - source (scaled child) `QPC`
+. dst     - destination (unscaled parent) `QPC`
+. scale_A - Hessian scaling factor
+- scale_b - right-hand side scaling factor
+
+  Level: developer
+
+.seealso: `QPTScaleObjectiveByScalar()`, `QPCScale()`
+@*/
+PetscErrorCode QPCScaleMultipliers(QPC src, QPC dst, PetscScalar scale_A, PetscScalar scale_b)
+{
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(src, QPC_CLASSID, 1);
+  PetscValidHeaderSpecific(dst, QPC_CLASSID, 2);
+  PetscCheckSameTypeAndComm(src, 1, dst, 2);
+  PetscValidLogicalCollectiveScalar(src, scale_A, 3);
+  PetscValidLogicalCollectiveScalar(src, scale_b, 4);
+  PetscUseTypeMethod(src, scalemultipliers, dst, scale_A, scale_b);
+  PetscFunctionReturn(PETSC_SUCCESS);
+}

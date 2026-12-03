@@ -239,14 +239,14 @@ PetscErrorCode QPTEnforceEqByProjector(QP qp)
   PetscCall(QPSetIneq(child, qp->BI, qp->cI));
   PetscCall(QPSetRhs(child, qp->b));
 
-  if (inherit_box_multipliers) {
+  if (inherit_box_multipliers || !qp->qpc) {
     PetscCall(QPSetQPC(child, qp->qpc));
   } else {
-    /* TODO: generalize for other QPC */
-    Vec lb, ub;
-    IS  is;
-    PetscCall(QPGetBox(qp, &is, &lb, &ub));
-    PetscCall(QPSetBox(child, is, lb, ub));
+    QPC qpc_new;
+
+    PetscCall(QPCDuplicate(qp->qpc, &qpc_new));
+    PetscCall(QPSetQPC(child, qpc_new));
+    PetscCall(QPCDestroy(&qpc_new));
   }
 
   PetscCall(QPPFCreateP(qp->pf, &P));
@@ -408,16 +408,10 @@ PetscErrorCode QPTHomogenizeEq(QP qp)
 {
   MPI_Comm comm;
   QP       child;
-  Vec      b_bar, cineq, lb, ub, lbnew, ubnew, xtilde, xtilde_sub;
-  IS       is;
+  Vec      b_bar, cineq, xtilde;
 
   PermonTracedFunctionBegin;
   PetscValidHeaderSpecific(qp, QP_CLASSID, 1);
-  lb    = NULL;
-  lbnew = NULL;
-  ub    = NULL;
-  ubnew = NULL;
-  is    = NULL;
 
   PetscCall(QPChainGetLast(qp, &qp));
   if (!qp->cE) {
@@ -466,28 +460,14 @@ PetscErrorCode QPTHomogenizeEq(QP qp)
   PetscCall(QPSetIneq(child, qp->BI, cineq));
   PetscCall(VecDestroy(&cineq));
 
-  PetscCall(QPGetBox(qp, &is, &lb, &ub));
-  if (is) {
-    PetscCall(VecGetSubVector(xtilde, is, &xtilde_sub));
-  } else {
-    xtilde_sub = xtilde;
+  if (qp->qpc) {
+    QPC qpc_new;
+
+    PetscCall(QPCDuplicate(qp->qpc, &qpc_new));
+    PetscCall(QPCShift(qpc_new, xtilde));
+    PetscCall(QPSetQPC(child, qpc_new));
+    PetscCall(QPCDestroy(&qpc_new));
   }
-
-  if (lb) {
-    PetscCall(VecDuplicate(lb, &lbnew));
-    PetscCall(VecWAXPY(lbnew, -1.0, xtilde_sub, lb)); /* lb = lb - xtilde */
-  }
-
-  if (ub) {
-    PetscCall(VecDuplicate(ub, &ubnew));
-    PetscCall(VecWAXPY(ubnew, -1.0, xtilde_sub, ub)); /* ub = ub - xtilde */
-  }
-
-  if (is) { PetscCall(VecRestoreSubVector(xtilde, is, &xtilde_sub)); }
-
-  PetscCall(QPSetBox(child, is, lbnew, ubnew));
-  PetscCall(VecDestroy(&lbnew));
-  PetscCall(VecDestroy(&ubnew));
 
   PetscCall(VecDestroy(&child->x));
 
@@ -1555,9 +1535,6 @@ static PetscErrorCode QPTPostSolve_QPTScaleObjectiveByScalar(QP child, QP parent
   QPTScaleObjectiveByScalar_Ctx *psctx   = (QPTScaleObjectiveByScalar_Ctx *)child->postSolveCtx;
   PetscScalar                    scale_A = psctx->scale_A;
   PetscScalar                    scale_b = psctx->scale_b;
-  Vec                            lb, ub;
-  Vec                            llb, lub;
-  Vec                            llbnew, lubnew;
   QPC                            qpc, qpcc;
 
   PetscFunctionBegin;
@@ -1572,20 +1549,10 @@ static PetscErrorCode QPTPostSolve_QPTScaleObjectiveByScalar(QP child, QP parent
     PetscCall(VecCopy(child->lambda_E, parent->lambda_E));
     PetscCall(VecScale(parent->lambda_E, 1.0 / scale_b));
   }
-  PetscCall(QPGetBox(parent, NULL, &lb, &ub));
   PetscCall(QPGetQPC(parent, &qpc));
   if (qpc) {
     PetscCall(QPGetQPC(child, &qpcc));
-    PetscCall(QPCBoxGetMultipliers(qpcc, &llb, &lub));
-    PetscCall(QPCBoxGetMultipliers(qpc, &llbnew, &lubnew));
-    if (lb) {
-      PetscCall(VecCopy(llb, llbnew));
-      PetscCall(VecScale(llbnew, 1.0 / scale_b));
-    }
-    if (ub) {
-      PetscCall(VecCopy(lub, lubnew));
-      PetscCall(VecScale(lubnew, 1.0 / scale_b));
-    }
+    if (qpcc) PetscCall(QPCScaleMultipliers(qpcc, qpc, scale_A, scale_b));
   }
   if (parent->BI) {
     PetscCall(VecCopy(child->lambda_I, parent->lambda_I));
@@ -1626,8 +1593,6 @@ PetscErrorCode QPTScaleObjectiveByScalar(QP qp, PetscScalar scale_A, PetscScalar
   QPTScaleObjectiveByScalar_Ctx *ctx;
   Mat                            Anew;
   Vec                            bnew;
-  Vec                            lb, ub;
-  Vec                            lbnew, ubnew;
   PetscReal                      norm_A, norm_b;
 
   PetscFunctionBeginI;
@@ -1662,22 +1627,14 @@ PetscErrorCode QPTScaleObjectiveByScalar(QP qp, PetscScalar scale_A, PetscScalar
   PetscCall(QPSetRhs(child, bnew));
   PetscCall(VecDestroy(&bnew));
 
-  PetscCall(QPGetBox(qp, NULL, &lb, &ub));
-  lbnew = NULL;
-  if (lb) {
-    PetscCall(VecDuplicate(lb, &lbnew));
-    PetscCall(VecCopy(lb, lbnew));
-    PetscCall(VecScaleSkipInf(lbnew, scale_b / scale_A));
+  if (qp->qpc) {
+    QPC qpc_new;
+
+    PetscCall(QPCDuplicate(qp->qpc, &qpc_new));
+    PetscCall(QPCScale(qpc_new, scale_b / scale_A));
+    PetscCall(QPSetQPC(child, qpc_new));
+    PetscCall(QPCDestroy(&qpc_new));
   }
-  ubnew = NULL;
-  if (ub) {
-    PetscCall(VecDuplicate(ub, &ubnew));
-    PetscCall(VecCopy(ub, ubnew));
-    PetscCall(VecScaleSkipInf(ubnew, scale_b / scale_A));
-  }
-  PetscCall(QPSetBox(child, NULL, lbnew, ubnew));
-  PetscCall(VecDestroy(&lbnew));
-  PetscCall(VecDestroy(&ubnew));
 
   PetscCall(QPSetInitialVector(child, NULL));
   PetscCall(QPSetEqMultiplier(child, NULL));

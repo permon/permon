@@ -25,8 +25,7 @@ static PetscErrorCode TestQuadraticAllConstrained(MPI_Comm comm)
   PetscBool       flg;
   PetscReal       alpha, alpha_exp, tol = 100.0 * PETSC_MACHINE_EPSILON;
   PetscScalar     dot;
-  PetscViewer     sviewer;
-  char            sbuf[4096];
+  PetscViewer     aviewer;
   const PetscReal r_vals[4]     = {2.0, 2.0, 3.0, 0.0};
   const PetscReal x_init[8]     = {0.6, 0.8, 2.0, 0.0, 3.0, 4.0, 1.0, -1.0};
   const PetscReal hx_vals[4]    = {-3.0, 0.0, 16.0, 2.0};
@@ -172,10 +171,10 @@ static PetscErrorCode TestQuadraticAllConstrained(MPI_Comm comm)
   PetscCall(QPCGradReduced(qpc, x, gf, 0.1, gr));
   PetscCall(CheckVecClose(gr, gf_exp, tol, "QPCGradReduced alpha=0.1"));
 
-  /* QPCView (into string viewer so output is rank-count independent) */
-  PetscCall(PetscViewerStringOpen(comm, sbuf, sizeof(sbuf), &sviewer));
-  PetscCall(QPCView(qpc, sviewer));
-  PetscCall(PetscViewerDestroy(&sviewer));
+  /* QPCView (into ASCII viewer on /dev/null so output is rank-count independent) */
+  PetscCall(PetscViewerASCIIOpen(comm, "/dev/null", &aviewer));
+  PetscCall(QPCView(qpc, aviewer));
+  PetscCall(PetscViewerDestroy(&aviewer));
 
   /* QPCViewKKT with invalidated multipliers, then with valid multipliers */
   PetscCall(QPCViewKKT(qpc, x, 1.0, PETSC_VIEWER_STDOUT_WORLD));
@@ -183,6 +182,59 @@ static PetscErrorCode TestQuadraticAllConstrained(MPI_Comm comm)
   PetscCall(VecAssemblyBegin(l));
   PetscCall(VecAssemblyEnd(l));
   PetscCall(QPCViewKKT(qpc, x, 1.0, PETSC_VIEWER_STDOUT_WORLD));
+
+  /* Polymorphic QPC ops: MultipliersValid, Duplicate, Scale, Filter, Shift (zero), ComputeMultipliers, AddLagrangianGradient, ScaleMultipliers */
+  {
+    QPC       qpc_dup;
+    Vec       r_dup, l_dup, zero_shift, grad_r, grad_exp;
+    PetscBool valid, avail;
+    char      kkt_name[128] = "g";
+
+    PetscCall(QPCMultipliersValid(qpc, &valid));
+    PetscCheck(valid, comm, PETSC_ERR_PLIB, "Expected valid multipliers");
+    PetscCall(QPCDuplicate(qpc, &qpc_dup));
+    PetscCall(QPCMultipliersValid(qpc_dup, &valid));
+    PetscCheck(!valid, comm, PETSC_ERR_PLIB, "Duplicated QPC should have invalidated multipliers");
+
+    PetscCall(QPCScale(qpc_dup, 2.0));
+    PetscCall(QPCQuadraticGet(qpc_dup, &r_dup));
+    PetscCall(VecScale(r_dup, 0.5));
+    PetscCall(CheckVecClose(r_dup, r, tol, "QPCDuplicate+QPCScale"));
+
+    PetscCall(QPCFilter(qpc_dup, 0.0));
+    PetscCall(VecDuplicate(x, &zero_shift));
+    PetscCall(VecZeroEntries(zero_shift));
+    PetscCall(QPCShift(qpc_dup, zero_shift));
+
+    /* Compute multipliers from g = -2*l*x on active block 1 (x=(2,0), l=1.5 => g=(-6,0)) */
+    PetscCall(VecDuplicate(x, &grad_r));
+    PetscCall(VecDuplicate(x, &grad_exp));
+    PetscCall(VecZeroEntries(grad_r));
+    if (rstart <= 1 && 1 < rstart + m) PetscCall(VecSetValue(grad_r, 2, -6.0, INSERT_VALUES));
+    PetscCall(VecAssemblyBegin(grad_r));
+    PetscCall(VecAssemblyEnd(grad_r));
+    PetscCall(QPCComputeMultipliers(qpc_dup, x, grad_r));
+    PetscCall(QPCMultipliersValid(qpc_dup, &valid));
+    PetscCheck(valid, comm, PETSC_ERR_PLIB, "Expected valid multipliers after QPCComputeMultipliers");
+    PetscCall(QPCQuadraticGetMultipliers(qpc_dup, &l_dup));
+    PetscCall(CheckVecClose(l_dup, l, tol, "QPCComputeMultipliers"));
+
+    /* AddLagrangianGradient should cancel grad_r to 0 */
+    PetscCall(VecZeroEntries(grad_exp));
+    PetscCall(QPCAddLagrangianGradient(qpc_dup, x, grad_r, kkt_name, sizeof(kkt_name), &avail));
+    PetscCheck(avail, comm, PETSC_ERR_PLIB, "Expected avail=PETSC_TRUE from QPCAddLagrangianGradient");
+    PetscCall(CheckVecClose(grad_r, grad_exp, tol, "QPCAddLagrangianGradient"));
+
+    /* ScaleMultipliers with scale_A = 2.0 should halve l */
+    PetscCall(QPCScaleMultipliers(qpc_dup, qpc, 2.0, 5.0));
+    PetscCall(VecScale(l_dup, 0.5));
+    PetscCall(CheckVecClose(l, l_dup, tol, "QPCScaleMultipliers"));
+
+    PetscCall(VecDestroy(&zero_shift));
+    PetscCall(VecDestroy(&grad_r));
+    PetscCall(VecDestroy(&grad_exp));
+    PetscCall(QPCDestroy(&qpc_dup));
+  }
 
   PetscCall(VecDestroy(&r));
   PetscCall(VecDestroy(&x));

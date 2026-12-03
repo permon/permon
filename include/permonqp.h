@@ -50,6 +50,7 @@ PERMON_EXTERN PetscErrorCode QPDump(QP qp);
 PERMON_EXTERN PetscErrorCode QPCompareEqMultiplierWithLeastSquare(QP qp, PetscReal *norm);
 PERMON_EXTERN PetscErrorCode QPComputeMissingEqMultiplier(QP qp);
 PERMON_EXTERN PetscErrorCode QPComputeMissingBoxMultipliers(QP qp);
+PERMON_EXTERN PetscErrorCode QPComputeMissingQPCMultipliers(QP);
 PERMON_EXTERN PetscErrorCode QPComputeEqMultiplier(QP qp, Vec lambda_E_LS, Vec BEt_lambda_E_LS);
 PERMON_EXTERN PetscErrorCode QPComputeLagrangianGradient(QP qp, Vec x, Vec r, char *kkt_name[]);
 PERMON_EXTERN PetscErrorCode QPComputeObjective(QP qp, Vec x, PetscReal *f);
