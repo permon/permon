@@ -7,8 +7,9 @@ typedef struct _p_QPC *QPC;
 PERMON_EXTERN PetscClassId QPC_CLASSID;
 #define QPC_CLASS_NAME "qpc"
 
-#define QPCType char *
-#define QPCBOX  "box"
+#define QPCType      char *
+#define QPCBOX       "box"
+#define QPCQUADRATIC "quadratic"
 
 PERMON_EXTERN PetscErrorCode QPCInitializePackage(void);
 PERMON_EXTERN PetscErrorCode QPCFinalizePackage(void);
@@ -47,10 +48,26 @@ PERMON_EXTERN PetscErrorCode QPCProject(QPC, Vec x, Vec Px);
 PERMON_EXTERN PetscErrorCode QPCGrads(QPC, Vec x, Vec g, Vec gf, Vec gc);
 PERMON_EXTERN PetscErrorCode QPCGradReduced(QPC qpc, Vec x, Vec gf, PetscReal alpha, Vec gr);
 PERMON_EXTERN PetscErrorCode QPCFeas(QPC, Vec x, Vec d, PetscReal *alpha);
-PERMON_EXTERN PetscErrorCode QPCOuterNormal(QPC, PetscScalar *n_a, PetscScalar *xconstr_a, PetscInt local_idx);
+PERMON_EXTERN PetscErrorCode QPCDuplicate(QPC, QPC *);
+PERMON_EXTERN PetscErrorCode QPCFilter(QPC, PetscReal);
+PERMON_EXTERN PetscErrorCode QPCShift(QPC, Vec);
+PERMON_EXTERN PetscErrorCode QPCScale(QPC, PetscScalar);
+PERMON_EXTERN PetscErrorCode QPCAddLagrangianGradient(QPC, Vec, Vec, char[], size_t, PetscBool *);
+PERMON_EXTERN PetscErrorCode QPCComputeMultipliers(QPC, Vec, Vec);
+PERMON_EXTERN PetscErrorCode QPCMultipliersValid(QPC, PetscBool *);
+PERMON_EXTERN PetscErrorCode QPCScaleMultipliers(QPC, QPC, PetscScalar, PetscScalar);
+PERMON_EXTERN PetscErrorCode QPCSupportFunction(QPC, Vec, PetscReal *);
 
 /* BOX */
 PERMON_EXTERN PetscErrorCode QPCCreateBox(MPI_Comm comm, IS is, Vec lb, Vec ub, QPC *qpc);
 PERMON_EXTERN PetscErrorCode QPCBoxSet(QPC qpc, Vec lb, Vec ub);
 PERMON_EXTERN PetscErrorCode QPCBoxGet(QPC qpc, Vec *lb, Vec *ub);
 PERMON_EXTERN PetscErrorCode QPCBoxGetMultipliers(QPC qpc, Vec *llb, Vec *lub);
+
+/* QUADRATIC */
+PERMON_EXTERN PetscErrorCode QPCCreateQuadratic(MPI_Comm comm, IS is, Vec r, QPC *qpc);
+PERMON_EXTERN PetscErrorCode QPCQuadraticSet(QPC qpc, Vec r);
+PERMON_EXTERN PetscErrorCode QPCQuadraticGet(QPC qpc, Vec *r);
+PERMON_EXTERN PetscErrorCode QPCQuadraticSetCenter(QPC, Vec);
+PERMON_EXTERN PetscErrorCode QPCQuadraticGetCenter(QPC, Vec *);
+PERMON_EXTERN PetscErrorCode QPCQuadraticGetMultipliers(QPC qpc, Vec *l);

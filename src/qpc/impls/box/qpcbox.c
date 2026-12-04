@@ -404,6 +404,182 @@ PetscErrorCode QPCViewKKT_Box(QPC qpc, Vec x, PetscReal normb, PetscViewer viewe
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
+static PetscErrorCode QPCDuplicate_Box(QPC qpc, QPC *newqpc)
+{
+  QPC_Box *ctx   = (QPC_Box *)qpc->data;
+  Vec      lbnew = NULL, ubnew = NULL;
+
+  PetscFunctionBegin;
+  if (ctx->lb) {
+    PetscCall(VecDuplicate(ctx->lb, &lbnew));
+    PetscCall(VecCopy(ctx->lb, lbnew));
+  }
+  if (ctx->ub) {
+    PetscCall(VecDuplicate(ctx->ub, &ubnew));
+    PetscCall(VecCopy(ctx->ub, ubnew));
+  }
+  PetscCall(QPCCreateBox(PetscObjectComm((PetscObject)qpc), qpc->is, lbnew, ubnew, newqpc));
+  PetscCall(VecDestroy(&lbnew));
+  PetscCall(VecDestroy(&ubnew));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+static PetscErrorCode QPCFilter_Box(QPC qpc, PetscReal tol)
+{
+  QPC_Box *ctx = (QPC_Box *)qpc->data;
+
+  PetscFunctionBegin;
+  if (ctx->lb) PetscCall(VecFilter(ctx->lb, tol));
+  if (ctx->ub) PetscCall(VecFilter(ctx->ub, tol));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+static PetscErrorCode QPCShift_Box(QPC qpc, Vec shift)
+{
+  QPC_Box *ctx = (QPC_Box *)qpc->data;
+
+  PetscFunctionBegin;
+  if (ctx->lb) PetscCall(VecAXPY(ctx->lb, -1.0, shift));
+  if (ctx->ub) PetscCall(VecAXPY(ctx->ub, -1.0, shift));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+static PetscErrorCode QPCScale_Box(QPC qpc, PetscScalar scale)
+{
+  QPC_Box *ctx = (QPC_Box *)qpc->data;
+
+  PetscFunctionBegin;
+  PetscCheck(PetscRealPart(scale) > 0.0, PetscObjectComm((PetscObject)qpc), PETSC_ERR_ARG_OUTOFRANGE, "Scale factor must be positive, got %g", (double)PetscRealPart(scale));
+  if (ctx->lb) PetscCall(VecScaleSkipInf(ctx->lb, scale));
+  if (ctx->ub) PetscCall(VecScaleSkipInf(ctx->ub, scale));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+static PetscErrorCode QPCAddLagrangianGradient_Box(QPC qpc, Vec x, Vec r, char kkt_name[], size_t kkt_name_len, PetscBool *avail)
+{
+  QPC_Box  *ctx    = (QPC_Box *)qpc->data;
+  PetscBool inv_lb = PETSC_FALSE, inv_ub = PETSC_FALSE;
+
+  PetscFunctionBegin;
+  if (ctx->lb) {
+    PetscCall(VecIsInvalidated(ctx->llb, &inv_lb));
+    if (kkt_name) PetscCall(PetscStrlcat(kkt_name, " - lambda_lb", kkt_name_len));
+  }
+  if (ctx->ub) {
+    PetscCall(VecIsInvalidated(ctx->lub, &inv_ub));
+    if (kkt_name) PetscCall(PetscStrlcat(kkt_name, " + lambda_ub", kkt_name_len));
+  }
+  if (inv_lb || inv_ub) {
+    *avail = PETSC_FALSE;
+    PetscFunctionReturn(PETSC_SUCCESS);
+  }
+  if (ctx->lb) PetscCall(VecAXPY(r, -1.0, ctx->llb));
+  if (ctx->ub) PetscCall(VecAXPY(r, 1.0, ctx->lub));
+  *avail = PETSC_TRUE;
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+static PetscErrorCode QPCComputeMultipliers_Box(QPC qpc, Vec x, Vec g)
+{
+  QPC_Box *ctx = (QPC_Box *)qpc->data;
+
+  PetscFunctionBegin;
+  if (ctx->lb) PetscCall(VecCopy(g, ctx->llb));
+  if (ctx->ub) {
+    PetscCall(VecCopy(g, ctx->lub));
+    PetscCall(VecScale(ctx->lub, -1.0));
+  }
+  if (ctx->lb && ctx->ub) {
+    Vec zero;
+
+    PetscCall(VecDuplicate(ctx->llb, &zero));
+    PetscCall(VecZeroEntries(zero));
+    PetscCall(VecPointwiseMax(ctx->llb, ctx->llb, zero));
+    PetscCall(VecPointwiseMax(ctx->lub, ctx->lub, zero));
+    PetscCall(VecDestroy(&zero));
+  }
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+static PetscErrorCode QPCMultipliersValid_Box(QPC qpc, PetscBool *valid)
+{
+  QPC_Box  *ctx    = (QPC_Box *)qpc->data;
+  PetscBool inv_lb = PETSC_FALSE, inv_ub = PETSC_FALSE;
+
+  PetscFunctionBegin;
+  if (ctx->lb) PetscCall(VecIsInvalidated(ctx->llb, &inv_lb));
+  if (ctx->ub) PetscCall(VecIsInvalidated(ctx->lub, &inv_ub));
+  *valid = (PetscBool)(!inv_lb && !inv_ub);
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+static PetscErrorCode QPCScaleMultipliers_Box(QPC src, QPC dst, PetscScalar scale_A, PetscScalar scale_b)
+{
+  QPC_Box  *src_ctx = (QPC_Box *)src->data;
+  QPC_Box  *dst_ctx = (QPC_Box *)dst->data;
+  PetscBool inv;
+
+  PetscFunctionBegin;
+  if (src_ctx->lb && dst_ctx->lb) {
+    PetscCall(VecIsInvalidated(src_ctx->llb, &inv));
+    if (inv) {
+      PetscCall(VecInvalidate(dst_ctx->llb));
+    } else {
+      PetscCall(VecCopy(src_ctx->llb, dst_ctx->llb));
+      PetscCall(VecScale(dst_ctx->llb, 1.0 / scale_b));
+    }
+  }
+  if (src_ctx->ub && dst_ctx->ub) {
+    PetscCall(VecIsInvalidated(src_ctx->lub, &inv));
+    if (inv) {
+      PetscCall(VecInvalidate(dst_ctx->lub));
+    } else {
+      PetscCall(VecCopy(src_ctx->lub, dst_ctx->lub));
+      PetscCall(VecScale(dst_ctx->lub, 1.0 / scale_b));
+    }
+  }
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+static PetscErrorCode QPCSupportFunction_Box(QPC qpc, Vec v, PetscReal *val_local)
+{
+  QPC_Box           *ctx = (QPC_Box *)qpc->data;
+  const PetscScalar *v_a, *lb_a = NULL, *ub_a = NULL;
+  PetscInt           n_local, i;
+  PetscReal          sum = 0.0, vi, bi;
+
+  PetscFunctionBegin;
+  PetscCall(VecGetLocalSize(v, &n_local));
+  PetscCall(VecGetArrayRead(v, &v_a));
+  if (ctx->lb) PetscCall(VecGetArrayRead(ctx->lb, &lb_a));
+  if (ctx->ub) PetscCall(VecGetArrayRead(ctx->ub, &ub_a));
+
+  for (i = 0; i < n_local; i++) {
+    vi = PetscRealPart(v_a[i]);
+    if (vi > 0.0) {
+      if (!ub_a || PetscRealPart(ub_a[i]) >= PETSC_INFINITY) {
+        sum = PETSC_INFINITY;
+        break;
+      }
+      bi = PetscRealPart(ub_a[i]);
+      sum += vi * bi;
+    } else if (vi < 0.0) {
+      if (!lb_a || PetscRealPart(lb_a[i]) <= PETSC_NINFINITY) {
+        sum = PETSC_INFINITY;
+        break;
+      }
+      bi = PetscRealPart(lb_a[i]);
+      sum += vi * bi;
+    }
+  }
+
+  PetscCall(VecRestoreArrayRead(v, &v_a));
+  if (ctx->lb) PetscCall(VecRestoreArrayRead(ctx->lb, &lb_a));
+  if (ctx->ub) PetscCall(VecRestoreArrayRead(ctx->ub, &ub_a));
+  *val_local = sum;
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
 PetscErrorCode QPCDestroy_Box(QPC qpc)
 {
   QPC_Box *ctx = (QPC_Box *)qpc->data;
@@ -445,6 +621,15 @@ PERMON_EXTERN PetscErrorCode QPCCreate_Box(QPC qpc)
   qpc->ops->feas                   = QPCFeas_Box;
   qpc->ops->grads                  = QPCGrads_Box;
   qpc->ops->gradreduced            = QPCGradReduced_Box;
+  qpc->ops->duplicate              = QPCDuplicate_Box;
+  qpc->ops->filter                 = QPCFilter_Box;
+  qpc->ops->shift                  = QPCShift_Box;
+  qpc->ops->scale                  = QPCScale_Box;
+  qpc->ops->addlagrangiangradient  = QPCAddLagrangianGradient_Box;
+  qpc->ops->computemultipliers     = QPCComputeMultipliers_Box;
+  qpc->ops->multipliersvalid       = QPCMultipliersValid_Box;
+  qpc->ops->scalemultipliers       = QPCScaleMultipliers_Box;
+  qpc->ops->supportfunction        = QPCSupportFunction_Box;
 
   /* set type-specific functions */
   PetscCall(PetscObjectComposeFunction((PetscObject)qpc, "QPCBoxSet_Box_C", QPCBoxSet_Box));

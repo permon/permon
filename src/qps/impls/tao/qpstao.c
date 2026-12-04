@@ -264,15 +264,16 @@ PetscErrorCode QPSDestroy_Tao(QPS qps)
 
 PetscErrorCode QPSIsQPCompatible_Tao(QPS qps, QP qp, PetscBool *flg)
 {
-  Mat Beq, Bineq;
+  Mat Beq, Bineq, Bdual;
   Vec ceq, cineq;
   QPC qpc;
 
   PetscFunctionBegin;
   PetscCall(QPGetEq(qp, &Beq, &ceq));
   PetscCall(QPGetIneq(qp, &Bineq, &cineq));
+  PetscCall(QPGetDualQPC(qp, &Bdual, NULL, NULL));
   PetscCall(QPGetQPC(qp, &qpc));
-  if (Beq || ceq || Bineq || cineq) {
+  if (Beq || ceq || Bineq || cineq || Bdual) {
     *flg = PETSC_FALSE;
   } else {
     PetscCall(PetscObjectTypeCompare((PetscObject)qpc, QPCBOX, flg));

@@ -22,6 +22,15 @@ struct _QPCOps {
   PetscErrorCode (*feas)(QPC, Vec, Vec, PetscReal *);
   PetscErrorCode (*grads)(QPC, Vec, Vec, Vec, Vec);
   PetscErrorCode (*gradreduced)(QPC, Vec, Vec, PetscReal, Vec);
+  PetscErrorCode (*duplicate)(QPC, QPC *);
+  PetscErrorCode (*filter)(QPC, PetscReal);
+  PetscErrorCode (*shift)(QPC, Vec);
+  PetscErrorCode (*scale)(QPC, PetscScalar);
+  PetscErrorCode (*addlagrangiangradient)(QPC, Vec, Vec, char[], size_t, PetscBool *);
+  PetscErrorCode (*computemultipliers)(QPC, Vec, Vec);
+  PetscErrorCode (*multipliersvalid)(QPC, PetscBool *);
+  PetscErrorCode (*scalemultipliers)(QPC, QPC, PetscScalar, PetscScalar);
+  PetscErrorCode (*supportfunction)(QPC, Vec, PetscReal *);
 };
 
 struct _p_QPC {

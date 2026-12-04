@@ -234,7 +234,7 @@ PetscErrorCode QPChainPostSolve(QP qp)
   solved = cqp->solved;
   first  = PETSC_TRUE;
   while (1) {
-    PetscCall(QPComputeMissingBoxMultipliers(cqp));
+    PetscCall(QPComputeMissingQPCMultipliers(cqp));
     PetscCall(QPComputeMissingEqMultiplier(cqp));
     parent    = cqp->parent;
     postSolve = cqp->postSolve;

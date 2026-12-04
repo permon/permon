@@ -2,7 +2,7 @@
 ALL: lib
 
 LIBBASE  = libpermon
-DIRS     = box
+DIRS     = box quadratic
 LOCDIR   = src/qpc/impls/
 MANSEC   = QPC
 

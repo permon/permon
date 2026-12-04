@@ -1,6 +1,7 @@
 #include <permon/private/qpcimpl.h>
 
 PERMON_EXTERN PetscErrorCode QPCCreate_Box(QPC);
+PERMON_EXTERN PetscErrorCode QPCCreate_Quadratic(QPC);
 
 /*
    Contains the list of registered Create routines of all QPC types
@@ -13,6 +14,7 @@ PetscErrorCode QPCRegisterAll(void)
   PetscFunctionBegin;
   QPCRegisterAllCalled = PETSC_TRUE;
   PetscCall(QPCRegister(QPCBOX, QPCCreate_Box));
+  PetscCall(QPCRegister(QPCQUADRATIC, QPCCreate_Quadratic));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 

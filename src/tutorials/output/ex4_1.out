@@ -1,0 +1,9 @@
+  last QPSSolve CONVERGED due to CONVERGED_RTOL, KSPReason=2, required 375 iterations
+r = ||A*x - b + 2*lambda_q*x|| = 1.38e-07    rO/||b|| = 9.92e-06
+r = ||max(h(x),0)||      = 1.60e-14    r/||b|| = 1.15e-12
+r = ||min(lambda_q,0)||  = 0.00e+00    r/||b|| = 0.00e+00
+r = |lambda_q'*h(x)|     = 6.93e-20    r/||b|| = 4.99e-18
+r = ||A*x - b + B'*lambda|| = 5.17e-14    rO/||b|| = 1.42e-15
+r = ||lam_d - P(lam_d)|| = 1.02e-15    r/||b|| = 2.82e-17
+r = |sig(BD*x)-lam'*BD*x|= 9.12e-07    r/||b|| = 2.51e-08
+||u||_2 = 5.324322e-03, stick nodes = 12, slip nodes = 12
