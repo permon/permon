@@ -4,5 +4,6 @@
 
 typedef struct {
   Vec r;
+  Vec c;
   Vec l;
 } QPC_Quadratic;

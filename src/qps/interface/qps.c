@@ -393,7 +393,7 @@ PetscErrorCode QPSSetType(QPS qps, const QPSType type)
 PetscErrorCode QPSSetDefaultType(QPS qps)
 {
   QP  qp;
-  Mat Beq, Bineq;
+  Mat Beq, Bineq, Bdual;
   Vec ceq, cineq;
   QPC qpc;
 
@@ -405,10 +405,11 @@ PetscErrorCode QPSSetDefaultType(QPS qps)
 
   PetscCall(QPGetEq(qp, &Beq, &ceq));
   PetscCall(QPGetIneq(qp, &Bineq, &cineq));
+  PetscCall(QPGetDualQPC(qp, &Bdual, NULL, NULL));
   PetscCall(QPGetQPC(qp, &qpc));
 
-  /* general linear inequality constraints Bx <= c */
-  PetscCheck(!Bineq, ((PetscObject)qps)->comm, PETSC_ERR_SUP, "There is currently no QPS type implemented that can solve QP s.t. linear inequality constraints without any preprocessing. Try to use QPDualize");
+  /* general linear inequality or dual-QPC constraints */
+  PetscCheck(!Bineq && !Bdual, ((PetscObject)qps)->comm, PETSC_ERR_SUP, "There is currently no QPS type implemented that can solve QP s.t. linear inequality or dual-QPC constraints without any preprocessing. Try to use QPTDualize");
 
   /* problem with linear equality constraints Bx = c */
   if (Beq) {

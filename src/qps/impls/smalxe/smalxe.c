@@ -998,14 +998,15 @@ PetscErrorCode QPSDestroy_SMALXE(QPS qps)
 
 PetscErrorCode QPSIsQPCompatible_SMALXE(QPS qps, QP qp, PetscBool *flg)
 {
-  Mat Beq, Bineq;
+  Mat Beq, Bineq, Bdual;
   Vec ceq;
 
   PetscFunctionBegin;
   *flg = PETSC_TRUE;
   PetscCall(QPGetEq(qp, &Beq, &ceq));
   PetscCall(QPGetIneq(qp, &Bineq, NULL));
-  if (!Beq || Bineq) { *flg = PETSC_FALSE; }
+  PetscCall(QPGetDualQPC(qp, &Bdual, NULL, NULL));
+  if (!Beq || Bineq || Bdual) { *flg = PETSC_FALSE; }
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 

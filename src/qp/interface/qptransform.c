@@ -227,7 +227,7 @@ PetscErrorCode QPTEnforceEqByProjector(QP qp)
   PetscCall(PetscOptionsGetBool(NULL, NULL, "-qpt_project_pc_symmetric", &pc_symmetric, NULL));
   PetscCall(PetscOptionsGetBool(NULL, NULL, "-qpt_project_inherit_box_multipliers", &inherit_box_multipliers, NULL));
 
-  eqonly = PetscNot(qp->BI || qp->qpc);
+  eqonly = PetscNot(qp->BI || qp->BDual || qp->qpc);
   if (eqonly) {
     PetscCall(PetscInfo(qp, "only lin. eq. con. were prescribed ==> they are now eliminated\n"));
     PetscCall(QPSetEq(child, NULL, NULL));
@@ -237,6 +237,7 @@ PetscErrorCode QPTEnforceEqByProjector(QP qp)
     PetscCall(QPSetEq(child, qp->BE, qp->cE));
   }
   PetscCall(QPSetIneq(child, qp->BI, qp->cI));
+  PetscCall(QPSetDualQPC(child, qp->BDual, qp->cDual, qp->qpc_dual));
   PetscCall(QPSetRhs(child, qp->b));
 
   if (inherit_box_multipliers || !qp->qpc) {
@@ -361,6 +362,7 @@ PetscErrorCode QPTEnforceEqByPenalty(QP qp, PetscReal rho_user, PetscBool rho_di
   PetscCall(QPSetEq(child, NULL, NULL));
   PetscCall(QPSetQPC(child, qp->qpc));
   PetscCall(QPSetIneq(child, qp->BI, qp->cI));
+  PetscCall(QPSetDualQPC(child, qp->BDual, qp->cDual, qp->qpc_dual));
   PetscCall(QPSetRhs(child, qp->b));
   PetscCall(QPSetInitialVector(child, qp->x));
 
@@ -379,6 +381,7 @@ PetscErrorCode QPTEnforceEqByPenalty(QP qp, PetscReal rho_user, PetscBool rho_di
   }
 
   PetscCall(QPSetIneqMultiplier(child, qp->lambda_I));
+  PetscCall(QPSetDualQPCMultiplier(child, qp->lambda_dual));
   PetscCall(QPSetWorkVector(child, qp->xwork));
 
   PetscCall(PetscLogEventEnd(QPT_EnforceEqByPenalty, qp, 0, 0, 0));
@@ -459,6 +462,17 @@ PetscErrorCode QPTHomogenizeEq(QP qp)
   }
   PetscCall(QPSetIneq(child, qp->BI, cineq));
   PetscCall(VecDestroy(&cineq));
+
+  if (qp->BDual) {
+    Vec cdual_new;
+
+    PetscCall(MatCreateVecs(qp->BDual, NULL, &cdual_new));
+    PetscCall(MatMult(qp->BDual, xtilde, cdual_new));
+    if (qp->cDual) PetscCall(VecAYPX(cdual_new, -1.0, qp->cDual)); /* cDual = cDual - BDual*xtilde */
+    else PetscCall(VecScale(cdual_new, -1.0));
+    PetscCall(QPSetDualQPC(child, qp->BDual, cdual_new, qp->qpc_dual));
+    PetscCall(VecDestroy(&cdual_new));
+  }
 
   if (qp->qpc) {
     QPC qpc_new;
@@ -645,14 +659,20 @@ static PetscErrorCode QPTDualizeView_Private(QP qp, QP child)
   PetscCall(PetscObjectQuery((PetscObject)F, "B", (PetscObject *)&B));
   PetscCall(PetscObjectQuery((PetscObject)F, "Bt", (PetscObject *)&Bt));
 
-  K = qp->A;
-  R = qp->R;
-  G = child->BE;
-  c = qp->c;
-  d = child->b;
-  e = child->cE;
-  f = qp->b;
-  PetscCall(QPGetBox(child, NULL, &lb, NULL));
+  K  = qp->A;
+  R  = qp->R;
+  G  = child->BE;
+  c  = qp->c;
+  d  = child->b;
+  e  = child->cE;
+  f  = qp->b;
+  lb = NULL;
+  if (child->qpc) {
+    PetscBool isbox;
+
+    PetscCall(PetscObjectTypeCompare((PetscObject)child->qpc, QPCBOX, &isbox));
+    if (isbox) PetscCall(QPGetBox(child, NULL, &lb, NULL));
+  }
   lambda = child->x;
   u      = qp->x;
 
@@ -730,19 +750,23 @@ static PetscErrorCode QPTDualizePostSolve_Private(QP child, QP parent)
   PetscCall(PetscObjectQuery((PetscObject)F, "Kplus", (PetscObject *)&Kplus));
   PERMON_ASSERT(Kplus, "Kplus != NULL");
 
-  /* copy lambda back to lambda_E and lambda_I */
-  if (parent->BE && parent->BI) {
-    PetscInt i;
-    IS       rows[2];
-    Vec      as[2] = {parent->lambda_E, parent->lambda_I};
-    Vec      a[2];
+  /* copy lambda back to lambda_E, lambda_I, and lambda_dual */
+  {
+    IS       rows[3];
+    Vec      as[3], a;
+    PetscInt nblocks = 0, i;
 
-    PetscCall(MatNestGetISs(parent->B, rows, NULL));
-    for (i = 0; i < 2; i++) {
-      if (as[i]) {
-        PetscCall(VecGetSubVector(parent->lambda, rows[i], &a[i]));
-        PetscCall(VecCopy(a[i], as[i]));
-        PetscCall(VecRestoreSubVector(parent->lambda, rows[i], &a[i]));
+    if (parent->BE) as[nblocks++] = parent->lambda_E;
+    if (parent->BI) as[nblocks++] = parent->lambda_I;
+    if (parent->BDual) as[nblocks++] = parent->lambda_dual;
+    if (nblocks >= 2) {
+      PetscCall(MatNestGetISs(parent->B, rows, NULL));
+      for (i = 0; i < nblocks; i++) {
+        if (as[i]) {
+          PetscCall(VecGetSubVector(parent->lambda, rows[i], &a));
+          PetscCall(VecCopy(a, as[i]));
+          PetscCall(VecRestoreSubVector(parent->lambda, rows[i], &a));
+        }
       }
     }
   }
@@ -863,7 +887,8 @@ PetscErrorCode QPTDualize(QP qp, MatInvType invType, MatRegularizationType regTy
   tprim      = qp->xwork;
   K          = qp->A;
   f          = qp->b;
-  PetscCheck(qp->B, PETSC_COMM_WORLD, PETSC_ERR_ARG_NULL, "lin. equality and/or inequality constraint matrix (BE/BI) is needed for dualization");
+  PetscCheck(qp->B, comm, PETSC_ERR_ARG_NULL, "lin. equality, inequality, and/or dual-QPC constraint matrix (BE/BI/BDual) is needed for dualization");
+  PetscCheck(!(qp->BI && qp->BDual), comm, PETSC_ERR_SUP, "QPTDualize() does not yet support both BI and BDual simultaneously (requires composite QPC)");
 
   PetscCall(PetscOptionsGetBool(NULL, NULL, "-qpt_dualize_B_explicit", &B_explicit, NULL));
   PetscCall(PetscOptionsGetBool(NULL, NULL, "-qpt_dualize_B_extension", &B_extension, NULL));
@@ -1103,6 +1128,19 @@ PetscErrorCode QPTDualize(QP qp, MatInvType invType, MatRegularizationType regTy
   PetscCall(QPSetEq(child, G, e));
   PetscCall(QPSetIneq(child, NULL, NULL));
   PetscCall(QPSetBox(child, NULL, lb, NULL));
+  if (qp->BDual) {
+    QPC qpc_child;
+
+    PetscCall(QPCDuplicate(qp->qpc_dual, &qpc_child));
+    if (qp->BE) {
+      IS rows[2];
+
+      PetscCall(MatNestGetISs(qp->B, rows, NULL));
+      PetscCall(QPCSetIS(qpc_child, rows[1]));
+    }
+    PetscCall(QPSetQPC(child, qpc_child));
+    PetscCall(QPCDestroy(&qpc_child));
+  }
   PetscCall(QPSetInitialVector(child, lambda));
 
   /* create special preconditioner for dual formulation */

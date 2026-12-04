@@ -371,12 +371,240 @@ static PetscErrorCode TestQuadraticWithIS(MPI_Comm comm)
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
+static PetscErrorCode TestQuadraticShiftedAndSupportFunction(MPI_Comm comm)
+{
+  QPC             qpc, qpc_dup, qpc_box;
+  Vec             r, c_get, shift, c_exp, x, Px, Px_exp, d, g, gf, gc, gf_exp, gc_exp, gr, gr_exp, hx, hx_exp, l, v;
+  Vec             lb, ub, vbox;
+  PetscInt        M = 4, m, rstart, i;
+  PetscMPIInt     size;
+  PetscReal       alpha, alpha_exp, sigma, sigma_exp, tol = 100.0 * PETSC_MACHINE_EPSILON;
+  PetscBool       avail;
+  char            kkt_name[128] = "g";
+  const PetscReal r_vals[4]     = {2.0, 2.0, 3.0, 1.0};
+  const PetscReal sh_vals[2]    = {10.0, -5.0};
+  const PetscReal v_vals[8]     = {3.0, 4.0, -6.0, 8.0, 0.0, 0.0, 1.0, 0.0};
+
+  PetscFunctionBeginUser;
+  PetscCallMPI(MPI_Comm_size(comm, &size));
+  m = M / size;
+
+  PetscCall(VecCreateMPI(comm, m, M, &r));
+  PetscCall(VecGetOwnershipRange(r, &rstart, NULL));
+  for (i = 0; i < m; i++) PetscCall(VecSetValue(r, rstart + i, r_vals[rstart + i], INSERT_VALUES));
+  PetscCall(VecAssemblyBegin(r));
+  PetscCall(VecAssemblyEnd(r));
+
+  PetscCall(QPCCreateQuadratic(comm, NULL, r, &qpc));
+  PetscCall(QPCQuadraticGetCenter(qpc, &c_get));
+  PetscCheck(!c_get, comm, PETSC_ERR_PLIB, "Initial center should be NULL");
+
+  PetscCall(VecCreateMPI(comm, 2 * m, 2 * M, &shift));
+  PetscCall(VecDuplicate(shift, &c_exp));
+  PetscCall(VecDuplicate(shift, &x));
+  PetscCall(VecDuplicate(shift, &Px));
+  PetscCall(VecDuplicate(shift, &Px_exp));
+  PetscCall(VecDuplicate(shift, &d));
+  PetscCall(VecDuplicate(shift, &g));
+  PetscCall(VecDuplicate(shift, &gf));
+  PetscCall(VecDuplicate(shift, &gc));
+  PetscCall(VecDuplicate(shift, &gf_exp));
+  PetscCall(VecDuplicate(shift, &gc_exp));
+  PetscCall(VecDuplicate(shift, &gr));
+  PetscCall(VecDuplicate(shift, &gr_exp));
+  PetscCall(VecDuplicate(shift, &v));
+  PetscCall(VecDuplicate(r, &hx_exp));
+
+  for (i = 0; i < m; i++) {
+    PetscInt gi = rstart + i;
+
+    PetscCall(VecSetValue(shift, 2 * gi, sh_vals[0], INSERT_VALUES));
+    PetscCall(VecSetValue(shift, 2 * gi + 1, sh_vals[1], INSERT_VALUES));
+    PetscCall(VecSetValue(c_exp, 2 * gi, -sh_vals[0], INSERT_VALUES));
+    PetscCall(VecSetValue(c_exp, 2 * gi + 1, -sh_vals[1], INSERT_VALUES));
+    PetscCall(VecSetValue(v, 2 * gi, v_vals[2 * gi], INSERT_VALUES));
+    PetscCall(VecSetValue(v, 2 * gi + 1, v_vals[2 * gi + 1], INSERT_VALUES));
+  }
+  PetscCall(VecAssemblyBegin(shift));
+  PetscCall(VecAssemblyEnd(shift));
+  PetscCall(VecAssemblyBegin(c_exp));
+  PetscCall(VecAssemblyEnd(c_exp));
+  PetscCall(VecAssemblyBegin(v));
+  PetscCall(VecAssemblyEnd(v));
+
+  /* Unshifted support function: sum r_i * ||v_i|| = 2*5 + 2*10 + 3*0 + 1*1 = 31 */
+  PetscCall(QPCSupportFunction(qpc, v, &sigma));
+  PetscCheck(PetscAbsReal(sigma - 31.0) <= tol, comm, PETSC_ERR_PLIB, "Unshifted quadratic support function expected 31, got %g", (double)sigma);
+
+  /* Apply nonzero shift: c = -shift */
+  PetscCall(QPCShift(qpc, shift));
+  PetscCall(QPCQuadraticGetCenter(qpc, &c_get));
+  PetscCheck(c_get != NULL, comm, PETSC_ERR_PLIB, "Center after shift must not be NULL");
+  PetscCall(CheckVecClose(c_get, c_exp, tol, "QPCShift nonzero center"));
+
+  /* Shifted support function: sum (c_i' * v_i + r_i * ||v_i||) = 0 + 120 + 0 - 9 = 111 */
+  PetscCall(QPCSupportFunction(qpc, v, &sigma));
+  sigma_exp = 111.0;
+  PetscCheck(PetscAbsReal(sigma - sigma_exp) <= tol, comm, PETSC_ERR_PLIB, "Shifted quadratic support function expected %g, got %g", (double)sigma_exp, (double)sigma);
+
+  /* Check geometric operations around shifted center c:
+     block 0: x - c = (0.6, 0.8), d = (-1, 0), g = (1, -2) => free, alpha_feas = sqrt(3.36) - 0.6
+     block 1: x - c = (2.0, 0.0), r=2 (active), g = (-3, 4) => gf=(0,0), gc=(0,4)
+     block 2: x - c = (3.0, 4.0), r=3 => Px - c = (1.8, 2.4)
+     block 3: x - c = (1.0, 0.0), r=1 (active), g = (-2, 0) => gf=(0,0), gc=(0,0), l[3] = 1.0 */
+  for (i = 0; i < m; i++) {
+    PetscInt gi = rstart + i;
+
+    if (gi == 0) {
+      PetscCall(VecSetValue(x, 2 * gi, 0.6 - sh_vals[0], INSERT_VALUES));
+      PetscCall(VecSetValue(x, 2 * gi + 1, 0.8 - sh_vals[1], INSERT_VALUES));
+      PetscCall(VecSetValue(Px_exp, 2 * gi, 0.6 - sh_vals[0], INSERT_VALUES));
+      PetscCall(VecSetValue(Px_exp, 2 * gi + 1, 0.8 - sh_vals[1], INSERT_VALUES));
+      PetscCall(VecSetValue(hx_exp, gi, -3.0, INSERT_VALUES));
+      PetscCall(VecSetValue(d, 2 * gi, -1.0, INSERT_VALUES));
+      PetscCall(VecSetValue(g, 2 * gi, 1.0, INSERT_VALUES));
+      PetscCall(VecSetValue(g, 2 * gi + 1, -2.0, INSERT_VALUES));
+      PetscCall(VecSetValue(gf_exp, 2 * gi, 1.0, INSERT_VALUES));
+      PetscCall(VecSetValue(gf_exp, 2 * gi + 1, -2.0, INSERT_VALUES));
+      PetscCall(VecSetValue(gr_exp, 2 * gi, 0.58, INSERT_VALUES));
+      PetscCall(VecSetValue(gr_exp, 2 * gi + 1, -0.56, INSERT_VALUES));
+    } else if (gi == 1) {
+      PetscCall(VecSetValue(x, 2 * gi, 2.0 - sh_vals[0], INSERT_VALUES));
+      PetscCall(VecSetValue(x, 2 * gi + 1, -sh_vals[1], INSERT_VALUES));
+      PetscCall(VecSetValue(Px_exp, 2 * gi, 2.0 - sh_vals[0], INSERT_VALUES));
+      PetscCall(VecSetValue(Px_exp, 2 * gi + 1, -sh_vals[1], INSERT_VALUES));
+      PetscCall(VecSetValue(hx_exp, gi, 0.0, INSERT_VALUES));
+      PetscCall(VecSetValue(g, 2 * gi, -3.0, INSERT_VALUES));
+      PetscCall(VecSetValue(g, 2 * gi + 1, 4.0, INSERT_VALUES));
+      PetscCall(VecSetValue(gc_exp, 2 * gi + 1, 4.0, INSERT_VALUES));
+    } else if (gi == 2) {
+      PetscCall(VecSetValue(x, 2 * gi, 3.0 - sh_vals[0], INSERT_VALUES));
+      PetscCall(VecSetValue(x, 2 * gi + 1, 4.0 - sh_vals[1], INSERT_VALUES));
+      PetscCall(VecSetValue(Px_exp, 2 * gi, 1.8 - sh_vals[0], INSERT_VALUES));
+      PetscCall(VecSetValue(Px_exp, 2 * gi + 1, 2.4 - sh_vals[1], INSERT_VALUES));
+      PetscCall(VecSetValue(hx_exp, gi, 16.0, INSERT_VALUES));
+      PetscCall(VecSetValue(g, 2 * gi, 3.0, INSERT_VALUES));
+      PetscCall(VecSetValue(g, 2 * gi + 1, 4.0, INSERT_VALUES));
+      PetscCall(VecSetValue(gc_exp, 2 * gi, 3.0, INSERT_VALUES));
+      PetscCall(VecSetValue(gc_exp, 2 * gi + 1, 4.0, INSERT_VALUES));
+    } else {
+      PetscCall(VecSetValue(x, 2 * gi, 1.0 - sh_vals[0], INSERT_VALUES));
+      PetscCall(VecSetValue(x, 2 * gi + 1, -sh_vals[1], INSERT_VALUES));
+      PetscCall(VecSetValue(Px_exp, 2 * gi, 1.0 - sh_vals[0], INSERT_VALUES));
+      PetscCall(VecSetValue(Px_exp, 2 * gi + 1, -sh_vals[1], INSERT_VALUES));
+      PetscCall(VecSetValue(hx_exp, gi, 0.0, INSERT_VALUES));
+      PetscCall(VecSetValue(g, 2 * gi, -2.0, INSERT_VALUES));
+    }
+  }
+  PetscCall(VecAssemblyBegin(x));
+  PetscCall(VecAssemblyEnd(x));
+  PetscCall(VecAssemblyBegin(Px_exp));
+  PetscCall(VecAssemblyEnd(Px_exp));
+  PetscCall(VecAssemblyBegin(hx_exp));
+  PetscCall(VecAssemblyEnd(hx_exp));
+  PetscCall(VecAssemblyBegin(d));
+  PetscCall(VecAssemblyEnd(d));
+  PetscCall(VecAssemblyBegin(g));
+  PetscCall(VecAssemblyEnd(g));
+  PetscCall(VecAssemblyBegin(gf_exp));
+  PetscCall(VecAssemblyEnd(gf_exp));
+  PetscCall(VecAssemblyBegin(gc_exp));
+  PetscCall(VecAssemblyEnd(gc_exp));
+  PetscCall(VecAssemblyBegin(gr_exp));
+  PetscCall(VecAssemblyEnd(gr_exp));
+
+  PetscCall(QPCGetConstraintFunction(qpc, x, &hx));
+  PetscCall(CheckVecClose(hx, hx_exp, tol, "Shifted QPCGetConstraintFunction"));
+  PetscCall(QPCRestoreConstraintFunction(qpc, x, &hx));
+
+  PetscCall(QPCProject(qpc, x, Px));
+  PetscCall(CheckVecClose(Px, Px_exp, tol, "Shifted QPCProject"));
+  PetscCall(QPCProject(qpc, x, x));
+  PetscCall(CheckVecClose(x, Px_exp, tol, "Shifted QPCProject in-place"));
+
+  PetscCall(QPCFeas(qpc, x, d, &alpha));
+  alpha_exp = PetscSqrtReal(3.36) - 0.6;
+  PetscCheck(PetscAbsReal(alpha - alpha_exp) <= tol, comm, PETSC_ERR_PLIB, "Shifted QPCFeas expected %g, got %g", (double)alpha_exp, (double)alpha);
+
+  PetscCall(QPCGrads(qpc, x, g, gf, gc));
+  PetscCall(CheckVecClose(gf, gf_exp, tol, "Shifted QPCGrads gf"));
+  PetscCall(CheckVecClose(gc, gc_exp, tol, "Shifted QPCGrads gc"));
+
+  PetscCall(QPCGradReduced(qpc, x, gf, 2.0, gr));
+  PetscCall(CheckVecClose(gr, gr_exp, tol, "Shifted QPCGradReduced"));
+
+  /* Shifted multipliers and AddLagrangianGradient on active block 3: g=(-2,0), x-c=(1,0) => l=1, grad_l = 2*1*(x-c) = (2,0) */
+  PetscCall(VecZeroEntries(gr));
+  if (rstart <= 3 && 3 < rstart + m) PetscCall(VecSetValue(gr, 6, -2.0, INSERT_VALUES));
+  PetscCall(VecAssemblyBegin(gr));
+  PetscCall(VecAssemblyEnd(gr));
+  PetscCall(QPCComputeMultipliers(qpc, x, gr));
+  PetscCall(QPCQuadraticGetMultipliers(qpc, &l));
+  PetscCall(QPCAddLagrangianGradient(qpc, x, gr, kkt_name, sizeof(kkt_name), &avail));
+  PetscCheck(avail, comm, PETSC_ERR_PLIB, "Shifted QPCAddLagrangianGradient failed");
+  PetscCall(VecZeroEntries(Px));
+  PetscCall(CheckVecClose(gr, Px, tol, "Shifted QPCComputeMultipliers+AddLagrangianGradient"));
+
+  /* Duplicate + Scale on shifted QPC */
+  PetscCall(QPCDuplicate(qpc, &qpc_dup));
+  PetscCall(QPCScale(qpc_dup, 2.0));
+  PetscCall(QPCQuadraticGetCenter(qpc_dup, &c_get));
+  PetscCall(VecScale(c_exp, 2.0));
+  PetscCall(CheckVecClose(c_get, c_exp, tol, "Shifted QPCDuplicate+QPCScale center"));
+  PetscCall(QPCDestroy(&qpc_dup));
+
+  /* QPCSupportFunction for QPCBOX */
+  PetscCall(VecDuplicate(r, &lb));
+  PetscCall(VecDuplicate(r, &ub));
+  PetscCall(VecDuplicate(r, &vbox));
+  PetscCall(VecSet(lb, -2.0));
+  PetscCall(VecSet(ub, 3.0));
+  PetscCall(VecSet(vbox, 1.0));
+  if (rstart <= 1 && 1 < rstart + m) PetscCall(VecSetValue(vbox, 1, -2.0, INSERT_VALUES));
+  PetscCall(VecAssemblyBegin(vbox));
+  PetscCall(VecAssemblyEnd(vbox));
+  PetscCall(QPCCreateBox(comm, NULL, lb, ub, &qpc_box));
+  PetscCall(QPCSupportFunction(qpc_box, vbox, &sigma));
+  /* 3 entries equal +1 (contributing 3 each) + 1 entry equals -2 (contributing -2 * (-2) = 4) => 13 */
+  PetscCheck(PetscAbsReal(sigma - 13.0) <= tol, comm, PETSC_ERR_PLIB, "Box support function expected 13, got %g", (double)sigma);
+  PetscCall(QPCDestroy(&qpc_box));
+
+  /* One-sided box (ub = NULL => unbounded above for v > 0) */
+  PetscCall(QPCCreateBox(comm, NULL, lb, NULL, &qpc_box));
+  PetscCall(QPCSupportFunction(qpc_box, vbox, &sigma));
+  PetscCheck(sigma >= PETSC_INFINITY, comm, PETSC_ERR_PLIB, "One-sided box support function expected inf, got %g", (double)sigma);
+  PetscCall(QPCDestroy(&qpc_box));
+
+  PetscCall(VecDestroy(&lb));
+  PetscCall(VecDestroy(&ub));
+  PetscCall(VecDestroy(&vbox));
+  PetscCall(VecDestroy(&r));
+  PetscCall(VecDestroy(&shift));
+  PetscCall(VecDestroy(&c_exp));
+  PetscCall(VecDestroy(&x));
+  PetscCall(VecDestroy(&Px));
+  PetscCall(VecDestroy(&Px_exp));
+  PetscCall(VecDestroy(&d));
+  PetscCall(VecDestroy(&g));
+  PetscCall(VecDestroy(&gf));
+  PetscCall(VecDestroy(&gc));
+  PetscCall(VecDestroy(&gf_exp));
+  PetscCall(VecDestroy(&gc_exp));
+  PetscCall(VecDestroy(&gr));
+  PetscCall(VecDestroy(&gr_exp));
+  PetscCall(VecDestroy(&v));
+  PetscCall(VecDestroy(&hx_exp));
+  PetscCall(QPCDestroy(&qpc));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
 int main(int argc, char **args)
 {
   PetscFunctionBeginUser;
   PetscCall(PermonInitialize(&argc, &args, (char *)0, (char *)0));
   PetscCall(TestQuadraticAllConstrained(PETSC_COMM_WORLD));
   PetscCall(TestQuadraticWithIS(PETSC_COMM_WORLD));
+  PetscCall(TestQuadraticShiftedAndSupportFunction(PETSC_COMM_WORLD));
   PetscCall(PermonFinalize());
   return 0;
 }

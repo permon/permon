@@ -3,14 +3,18 @@
 static PetscErrorCode QPCSetUp_Quadratic(QPC qpc)
 {
   QPC_Quadratic *ctx = (QPC_Quadratic *)qpc->data;
-  PetscInt       r_loc, is_loc;
+  PetscInt       r_loc, is_loc, c_loc;
 
   PetscFunctionBegin;
   PetscCheck(ctx->r, PetscObjectComm((PetscObject)qpc), PETSC_ERR_ORDER, "Radii vector r must be set with QPCQuadraticSet() before QPCSetUp()");
+  PetscCall(VecGetLocalSize(ctx->r, &r_loc));
   if (qpc->is) {
     PetscCall(ISGetLocalSize(qpc->is, &is_loc));
-    PetscCall(VecGetLocalSize(ctx->r, &r_loc));
     PetscCheck(is_loc == 2 * r_loc, PETSC_COMM_SELF, PETSC_ERR_ARG_SIZ, "Local size of constraint IS (%" PetscInt_FMT ") must be twice the local size of radii vector r (%" PetscInt_FMT ")", is_loc, r_loc);
+  }
+  if (ctx->c) {
+    PetscCall(VecGetLocalSize(ctx->c, &c_loc));
+    PetscCheck(c_loc == 2 * r_loc, PETSC_COMM_SELF, PETSC_ERR_ARG_SIZ, "Local size of center vector c (%" PetscInt_FMT ") must be twice the local size of radii vector r (%" PetscInt_FMT ")", c_loc, r_loc);
   }
   /* prepare lambdawork vector based on the layout of r */
   PetscCall(VecDuplicate(ctx->r, &qpc->lambdawork));
@@ -20,10 +24,10 @@ static PetscErrorCode QPCSetUp_Quadratic(QPC qpc)
 static PetscErrorCode QPCGrads_Quadratic(QPC qpc, Vec x, Vec g, Vec gf, Vec gc)
 {
   QPC_Quadratic     *ctx = (QPC_Quadratic *)qpc->data;
-  const PetscScalar *x_a, *g_a, *r_a;
+  const PetscScalar *x_a, *g_a, *r_a, *c_a = NULL;
   PetscScalar       *gf_a, *gc_a;
   PetscInt           n_local, m, i, idx0, idx1;
-  PetscReal          x0, x1, r, norm_x, n0, n1, g0, g1, gn;
+  PetscReal          dx0, dx1, r, norm_dx, n0, n1, g0, g1, gn;
 
   PetscFunctionBegin;
   PetscCall(VecGetLocalSize(x, &n_local));
@@ -32,24 +36,25 @@ static PetscErrorCode QPCGrads_Quadratic(QPC qpc, Vec x, Vec g, Vec gf, Vec gc)
 
   PetscCall(VecGetArrayRead(x, &x_a));
   PetscCall(VecGetArrayRead(ctx->r, &r_a));
+  if (ctx->c) PetscCall(VecGetArrayRead(ctx->c, &c_a));
   PetscCall(VecGetArray(gf, &gf_a));
   PetscCall(VecGetArray(gc, &gc_a));
   if (g == gf) g_a = gf_a;
   else PetscCall(VecGetArrayRead(g, &g_a));
 
   for (i = 0; i < m; i++) {
-    idx0   = 2 * i;
-    idx1   = 2 * i + 1;
-    x0     = PetscRealPart(x_a[idx0]);
-    x1     = PetscRealPart(x_a[idx1]);
-    r      = PetscRealPart(r_a[i]);
-    norm_x = PetscSqrtReal(x0 * x0 + x1 * x1);
+    idx0    = 2 * i;
+    idx1    = 2 * i + 1;
+    dx0     = PetscRealPart(x_a[idx0]) - (c_a ? PetscRealPart(c_a[idx0]) : 0.0);
+    dx1     = PetscRealPart(x_a[idx1]) - (c_a ? PetscRealPart(c_a[idx1]) : 0.0);
+    r       = PetscRealPart(r_a[i]);
+    norm_dx = PetscSqrtReal(dx0 * dx0 + dx1 * dx1);
 
-    if (r < PETSC_INFINITY && r - norm_x <= qpc->astol) {
+    if (r < PETSC_INFINITY && r - norm_dx <= qpc->astol) {
       /* active quadratic constraint */
-      if (norm_x > qpc->astol) {
-        n0 = x0 / norm_x;
-        n1 = x1 / norm_x;
+      if (norm_dx > qpc->astol) {
+        n0 = dx0 / norm_dx;
+        n1 = dx1 / norm_dx;
         g0 = PetscRealPart(g_a[idx0]);
         g1 = PetscRealPart(g_a[idx1]);
         gn = g0 * n0 + g1 * n1;
@@ -76,6 +81,7 @@ static PetscErrorCode QPCGrads_Quadratic(QPC qpc, Vec x, Vec g, Vec gf, Vec gc)
   if (g != gf) PetscCall(VecRestoreArrayRead(g, &g_a));
   PetscCall(VecRestoreArrayRead(x, &x_a));
   PetscCall(VecRestoreArrayRead(ctx->r, &r_a));
+  if (ctx->c) PetscCall(VecRestoreArrayRead(ctx->c, &c_a));
   PetscCall(VecRestoreArray(gf, &gf_a));
   PetscCall(VecRestoreArray(gc, &gc_a));
   PetscFunctionReturn(PETSC_SUCCESS);
@@ -84,10 +90,10 @@ static PetscErrorCode QPCGrads_Quadratic(QPC qpc, Vec x, Vec g, Vec gf, Vec gc)
 static PetscErrorCode QPCGradReduced_Quadratic(QPC qpc, Vec x, Vec gf, PetscReal alpha, Vec gr)
 {
   QPC_Quadratic     *ctx = (QPC_Quadratic *)qpc->data;
-  const PetscScalar *x_a, *gf_a, *r_a;
+  const PetscScalar *x_a, *gf_a, *r_a, *c_a = NULL;
   PetscScalar       *gr_a;
   PetscInt           n_local, m, i, idx0, idx1;
-  PetscReal          x0, x1, y0, y1, r, norm_y_sq, scale;
+  PetscReal          dx0, dx1, dy0, dy1, r, norm_dy_sq, scale;
 
   PetscFunctionBegin;
   PetscCheck(alpha > 0.0, PetscObjectComm((PetscObject)qpc), PETSC_ERR_ARG_OUTOFRANGE, "Step length alpha must be positive, got %g", (double)alpha);
@@ -97,30 +103,32 @@ static PetscErrorCode QPCGradReduced_Quadratic(QPC qpc, Vec x, Vec gf, PetscReal
 
   PetscCall(VecGetArrayRead(x, &x_a));
   PetscCall(VecGetArrayRead(ctx->r, &r_a));
+  if (ctx->c) PetscCall(VecGetArrayRead(ctx->c, &c_a));
   PetscCall(VecGetArray(gr, &gr_a));
   if (gf == gr) gf_a = gr_a;
   else PetscCall(VecGetArrayRead(gf, &gf_a));
 
   for (i = 0; i < m; i++) {
-    idx0      = 2 * i;
-    idx1      = 2 * i + 1;
-    x0        = PetscRealPart(x_a[idx0]);
-    x1        = PetscRealPart(x_a[idx1]);
-    r         = PetscRealPart(r_a[i]);
-    y0        = x0 - alpha * PetscRealPart(gf_a[idx0]);
-    y1        = x1 - alpha * PetscRealPart(gf_a[idx1]);
-    norm_y_sq = y0 * y0 + y1 * y1;
+    idx0       = 2 * i;
+    idx1       = 2 * i + 1;
+    dx0        = PetscRealPart(x_a[idx0]) - (c_a ? PetscRealPart(c_a[idx0]) : 0.0);
+    dx1        = PetscRealPart(x_a[idx1]) - (c_a ? PetscRealPart(c_a[idx1]) : 0.0);
+    r          = PetscRealPart(r_a[i]);
+    dy0        = dx0 - alpha * PetscRealPart(gf_a[idx0]);
+    dy1        = dx1 - alpha * PetscRealPart(gf_a[idx1]);
+    norm_dy_sq = dy0 * dy0 + dy1 * dy1;
 
-    if (r < PETSC_INFINITY && norm_y_sq > r * r) {
-      scale      = r / PetscSqrtReal(norm_y_sq);
-      gr_a[idx0] = (x0 - scale * y0) / alpha;
-      gr_a[idx1] = (x1 - scale * y1) / alpha;
+    if (r < PETSC_INFINITY && norm_dy_sq > r * r) {
+      scale      = r / PetscSqrtReal(norm_dy_sq);
+      gr_a[idx0] = (dx0 - scale * dy0) / alpha;
+      gr_a[idx1] = (dx1 - scale * dy1) / alpha;
     }
   }
 
   if (gf != gr) PetscCall(VecRestoreArrayRead(gf, &gf_a));
   PetscCall(VecRestoreArrayRead(x, &x_a));
   PetscCall(VecRestoreArrayRead(ctx->r, &r_a));
+  if (ctx->c) PetscCall(VecRestoreArrayRead(ctx->c, &c_a));
   PetscCall(VecRestoreArray(gr, &gr_a));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
@@ -128,10 +136,10 @@ static PetscErrorCode QPCGradReduced_Quadratic(QPC qpc, Vec x, Vec gf, PetscReal
 static PetscErrorCode QPCFeas_Quadratic(QPC qpc, Vec x, Vec d, PetscReal *alpha)
 {
   QPC_Quadratic     *ctx = (QPC_Quadratic *)qpc->data;
-  const PetscScalar *x_a, *d_a, *r_a;
+  const PetscScalar *x_a, *d_a, *r_a, *c_a = NULL;
   PetscInt           n_local, m, i, idx0, idx1;
   PetscReal          alpha_temp = PETSC_INFINITY, alpha_i;
-  PetscReal          x0, x1, d0, d1, r, a, b_half, c, sqrt_disc;
+  PetscReal          dx0, dx1, d0, d1, r, a, b_half, c, sqrt_disc;
 
   PetscFunctionBegin;
   PetscCall(VecGetLocalSize(x, &n_local));
@@ -141,9 +149,10 @@ static PetscErrorCode QPCFeas_Quadratic(QPC qpc, Vec x, Vec d, PetscReal *alpha)
   PetscCall(VecGetArrayRead(x, &x_a));
   PetscCall(VecGetArrayRead(d, &d_a));
   PetscCall(VecGetArrayRead(ctx->r, &r_a));
+  if (ctx->c) PetscCall(VecGetArrayRead(ctx->c, &c_a));
 
   for (i = 0; i < m; i++) {
-    /* intersection of ray x - alpha*d and circle ||y|| <= r:
+    /* intersection of ray x - alpha*d and circle ||y - c|| <= r:
        a*alpha^2 - 2*b_half*alpha + c <= 0 */
     r = PetscRealPart(r_a[i]);
     if (r >= PETSC_INFINITY) continue;
@@ -155,10 +164,10 @@ static PetscErrorCode QPCFeas_Quadratic(QPC qpc, Vec x, Vec d, PetscReal *alpha)
     a    = d0 * d0 + d1 * d1;
 
     if (a > 0.0) {
-      x0     = PetscRealPart(x_a[idx0]);
-      x1     = PetscRealPart(x_a[idx1]);
-      b_half = x0 * d0 + x1 * d1;
-      c      = x0 * x0 + x1 * x1 - r * r;
+      dx0    = PetscRealPart(x_a[idx0]) - (c_a ? PetscRealPart(c_a[idx0]) : 0.0);
+      dx1    = PetscRealPart(x_a[idx1]) - (c_a ? PetscRealPart(c_a[idx1]) : 0.0);
+      b_half = dx0 * d0 + dx1 * d1;
+      c      = dx0 * dx0 + dx1 * dx1 - r * r;
       if (c > 0.0) c = 0.0;
 
       sqrt_disc = PetscSqrtReal(b_half * b_half - a * c);
@@ -170,6 +179,7 @@ static PetscErrorCode QPCFeas_Quadratic(QPC qpc, Vec x, Vec d, PetscReal *alpha)
   PetscCall(VecRestoreArrayRead(x, &x_a));
   PetscCall(VecRestoreArrayRead(d, &d_a));
   PetscCall(VecRestoreArrayRead(ctx->r, &r_a));
+  if (ctx->c) PetscCall(VecRestoreArrayRead(ctx->c, &c_a));
 
   *alpha = alpha_temp;
   PetscFunctionReturn(PETSC_SUCCESS);
@@ -182,6 +192,7 @@ static PetscErrorCode QPCQuadraticSet_Quadratic(QPC qpc, Vec r)
   PetscFunctionBegin;
   PetscCall(PetscObjectReference((PetscObject)r));
   PetscCall(VecDestroy(&ctx->r));
+  PetscCall(VecDestroy(&ctx->c));
   PetscCall(VecDestroy(&ctx->l));
   ctx->r = r;
   PetscCall(VecDuplicate(r, &ctx->l));
@@ -195,6 +206,32 @@ static PetscErrorCode QPCQuadraticGet_Quadratic(QPC qpc, Vec *r)
 
   PetscFunctionBegin;
   *r = ctx->r;
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+static PetscErrorCode QPCQuadraticSetCenter_Quadratic(QPC qpc, Vec c)
+{
+  QPC_Quadratic *ctx = (QPC_Quadratic *)qpc->data;
+  PetscInt       c_loc, r_loc;
+
+  PetscFunctionBegin;
+  if (c && ctx->r) {
+    PetscCall(VecGetLocalSize(c, &c_loc));
+    PetscCall(VecGetLocalSize(ctx->r, &r_loc));
+    PetscCheck(c_loc == 2 * r_loc, PETSC_COMM_SELF, PETSC_ERR_ARG_SIZ, "Local size of center vector c (%" PetscInt_FMT ") must be twice the local size of radii vector r (%" PetscInt_FMT ")", c_loc, r_loc);
+  }
+  if (c) PetscCall(PetscObjectReference((PetscObject)c));
+  PetscCall(VecDestroy(&ctx->c));
+  ctx->c = c;
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+static PetscErrorCode QPCQuadraticGetCenter_Quadratic(QPC qpc, Vec *c)
+{
+  QPC_Quadratic *ctx = (QPC_Quadratic *)qpc->data;
+
+  PetscFunctionBegin;
+  *c = ctx->c;
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
@@ -251,13 +288,13 @@ static PetscErrorCode QPCGetNumberOfConstraints_Quadratic(QPC qpc, PetscInt *num
 static PetscErrorCode QPCGetConstraintFunction_Quadratic(QPC qpc, Vec x, Vec *hx_out)
 {
   QPC_Quadratic     *ctx = (QPC_Quadratic *)qpc->data;
-  const PetscScalar *r_a, *x_a;
+  const PetscScalar *r_a, *x_a, *c_a = NULL;
   PetscScalar       *hx_a;
   PetscInt           m, n_local, i;
-  PetscReal          x0, x1, r;
+  PetscReal          dx0, dx1, r;
 
   PetscFunctionBegin;
-  /* hx_i = x_{2*i}^2 + x_{2*i+1}^2 - r_i^2, i = 0,...,m-1 */
+  /* hx_i = (x_{2*i} - c_{2*i})^2 + (x_{2*i+1} - c_{2*i+1})^2 - r_i^2, i = 0,...,m-1 */
   PetscCall(VecGetLocalSize(qpc->lambdawork, &m));
   PetscCall(VecGetLocalSize(x, &n_local));
   PetscCheck(n_local == 2 * m, PETSC_COMM_SELF, PETSC_ERR_ARG_SIZ, "Local size of x (%" PetscInt_FMT ") must be twice the local size of radii vector r (%" PetscInt_FMT ")", n_local, m);
@@ -265,17 +302,19 @@ static PetscErrorCode QPCGetConstraintFunction_Quadratic(QPC qpc, Vec x, Vec *hx
   PetscCall(VecGetArrayRead(x, &x_a));
   PetscCall(VecGetArray(qpc->lambdawork, &hx_a));
   PetscCall(VecGetArrayRead(ctx->r, &r_a));
+  if (ctx->c) PetscCall(VecGetArrayRead(ctx->c, &c_a));
 
   for (i = 0; i < m; i++) {
-    x0      = PetscRealPart(x_a[2 * i]);
-    x1      = PetscRealPart(x_a[2 * i + 1]);
+    dx0     = PetscRealPart(x_a[2 * i]) - (c_a ? PetscRealPart(c_a[2 * i]) : 0.0);
+    dx1     = PetscRealPart(x_a[2 * i + 1]) - (c_a ? PetscRealPart(c_a[2 * i + 1]) : 0.0);
     r       = PetscRealPart(r_a[i]);
-    hx_a[i] = x0 * x0 + x1 * x1 - r * r;
+    hx_a[i] = dx0 * dx0 + dx1 * dx1 - r * r;
   }
 
   PetscCall(VecRestoreArrayRead(x, &x_a));
   PetscCall(VecRestoreArray(qpc->lambdawork, &hx_a));
   PetscCall(VecRestoreArrayRead(ctx->r, &r_a));
+  if (ctx->c) PetscCall(VecRestoreArrayRead(ctx->c, &c_a));
 
   *hx_out = qpc->lambdawork;
   PetscFunctionReturn(PETSC_SUCCESS);
@@ -284,31 +323,34 @@ static PetscErrorCode QPCGetConstraintFunction_Quadratic(QPC qpc, Vec x, Vec *hx
 static PetscErrorCode QPCProject_Quadratic(QPC qpc, Vec x, Vec Px)
 {
   QPC_Quadratic     *ctx = (QPC_Quadratic *)qpc->data;
-  const PetscScalar *r_a, *x_a;
+  const PetscScalar *r_a, *x_a, *c_a = NULL;
   PetscScalar       *Px_a;
-  PetscReal          x0, x1, r, norm_sq, scale;
+  PetscReal          c0, c1, dx0, dx1, r, norm_sq, scale;
   PetscInt           n, m, i;
 
   PetscFunctionBegin;
-  /* Euclidean projection onto the 2D disk: Px(I_i) = (r_i / ||x(I_i)||) * x(I_i) if ||x(I_i)|| > r_i */
+  /* Euclidean projection onto the 2D disk: Px(I_i) = c_i + (r_i / ||x(I_i) - c_i||) * (x(I_i) - c_i) if ||x(I_i) - c_i|| > r_i */
   PetscCall(VecGetLocalSize(x, &n));
   PetscCall(VecGetLocalSize(ctx->r, &m));
   PetscCheck(n == 2 * m, PETSC_COMM_SELF, PETSC_ERR_ARG_SIZ, "Local size of x (%" PetscInt_FMT ") must be twice the local size of radii vector r (%" PetscInt_FMT ")", n, m);
 
   PetscCall(VecGetArrayRead(ctx->r, &r_a));
+  if (ctx->c) PetscCall(VecGetArrayRead(ctx->c, &c_a));
   PetscCall(VecGetArray(Px, &Px_a));
   if (x == Px) x_a = Px_a;
   else PetscCall(VecGetArrayRead(x, &x_a));
 
   for (i = 0; i < m; i++) {
-    x0      = PetscRealPart(x_a[2 * i]);
-    x1      = PetscRealPart(x_a[2 * i + 1]);
+    c0      = c_a ? PetscRealPart(c_a[2 * i]) : 0.0;
+    c1      = c_a ? PetscRealPart(c_a[2 * i + 1]) : 0.0;
+    dx0     = PetscRealPart(x_a[2 * i]) - c0;
+    dx1     = PetscRealPart(x_a[2 * i + 1]) - c1;
     r       = PetscRealPart(r_a[i]);
-    norm_sq = x0 * x0 + x1 * x1;
+    norm_sq = dx0 * dx0 + dx1 * dx1;
     if (r < PETSC_INFINITY && norm_sq > r * r) {
       scale           = r / PetscSqrtReal(norm_sq);
-      Px_a[2 * i]     = scale * x0;
-      Px_a[2 * i + 1] = scale * x1;
+      Px_a[2 * i]     = c0 + scale * dx0;
+      Px_a[2 * i + 1] = c1 + scale * dx1;
     } else if (x != Px) {
       Px_a[2 * i]     = x_a[2 * i];
       Px_a[2 * i + 1] = x_a[2 * i + 1];
@@ -317,6 +359,7 @@ static PetscErrorCode QPCProject_Quadratic(QPC qpc, Vec x, Vec Px)
 
   if (x != Px) PetscCall(VecRestoreArrayRead(x, &x_a));
   PetscCall(VecRestoreArray(Px, &Px_a));
+  if (ctx->c) PetscCall(VecRestoreArrayRead(ctx->c, &c_a));
   PetscCall(VecRestoreArrayRead(ctx->r, &r_a));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
@@ -328,11 +371,19 @@ static PetscErrorCode QPCView_Quadratic(QPC qpc, PetscViewer viewer)
 
   PetscFunctionBegin;
   PetscCall(PetscObjectTypeCompare((PetscObject)viewer, PETSCVIEWERASCII, &isascii));
-  if (isascii && ctx->r) {
-    PetscCall(PetscViewerASCIIPrintf(viewer, "r:\n"));
-    PetscCall(PetscViewerASCIIPushTab(viewer));
-    PetscCall(VecView(ctx->r, viewer));
-    PetscCall(PetscViewerASCIIPopTab(viewer));
+  if (isascii) {
+    if (ctx->r) {
+      PetscCall(PetscViewerASCIIPrintf(viewer, "r:\n"));
+      PetscCall(PetscViewerASCIIPushTab(viewer));
+      PetscCall(VecView(ctx->r, viewer));
+      PetscCall(PetscViewerASCIIPopTab(viewer));
+    }
+    if (ctx->c) {
+      PetscCall(PetscViewerASCIIPrintf(viewer, "c:\n"));
+      PetscCall(PetscViewerASCIIPushTab(viewer));
+      PetscCall(VecView(ctx->c, viewer));
+      PetscCall(PetscViewerASCIIPopTab(viewer));
+    }
   }
   PetscFunctionReturn(PETSC_SUCCESS);
 }
@@ -397,7 +448,7 @@ static PetscErrorCode QPCViewKKT_Quadratic(QPC qpc, Vec x, PetscReal normb, Pets
 static PetscErrorCode QPCDuplicate_Quadratic(QPC qpc, QPC *newqpc)
 {
   QPC_Quadratic *ctx = (QPC_Quadratic *)qpc->data;
-  Vec            rnew;
+  Vec            rnew, cnew;
 
   PetscFunctionBegin;
   PetscCheck(ctx->r, PetscObjectComm((PetscObject)qpc), PETSC_ERR_ORDER, "Radii vector r must be set with QPCQuadraticSet() before QPCDuplicate()");
@@ -405,6 +456,12 @@ static PetscErrorCode QPCDuplicate_Quadratic(QPC qpc, QPC *newqpc)
   PetscCall(VecCopy(ctx->r, rnew));
   PetscCall(QPCCreateQuadratic(PetscObjectComm((PetscObject)qpc), qpc->is, rnew, newqpc));
   PetscCall(VecDestroy(&rnew));
+  if (ctx->c) {
+    PetscCall(VecDuplicate(ctx->c, &cnew));
+    PetscCall(VecCopy(ctx->c, cnew));
+    PetscCall(QPCQuadraticSetCenter(*newqpc, cnew));
+    PetscCall(VecDestroy(&cnew));
+  }
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
@@ -414,16 +471,25 @@ static PetscErrorCode QPCFilter_Quadratic(QPC qpc, PetscReal tol)
 
   PetscFunctionBegin;
   if (ctx->r) PetscCall(VecFilter(ctx->r, tol));
+  if (ctx->c) PetscCall(VecFilter(ctx->c, tol));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
 static PetscErrorCode QPCShift_Quadratic(QPC qpc, Vec shift)
 {
-  PetscReal norm;
+  QPC_Quadratic *ctx = (QPC_Quadratic *)qpc->data;
+  PetscReal      norm;
 
   PetscFunctionBegin;
-  PetscCall(VecNorm(shift, NORM_INFINITY, &norm));
-  PetscCheck(norm == 0.0, PetscObjectComm((PetscObject)qpc), PETSC_ERR_SUP, "Nonzero shift is not supported for QPCQUADRATIC");
+  if (!ctx->c) {
+    PetscCall(VecNorm(shift, NORM_INFINITY, &norm));
+    if (norm == 0.0) PetscFunctionReturn(PETSC_SUCCESS);
+    PetscCall(VecDuplicate(shift, &ctx->c));
+    PetscCall(VecCopy(shift, ctx->c));
+    PetscCall(VecScale(ctx->c, -1.0));
+  } else {
+    PetscCall(VecAXPY(ctx->c, -1.0, shift));
+  }
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
@@ -433,19 +499,20 @@ static PetscErrorCode QPCScale_Quadratic(QPC qpc, PetscScalar scale)
 
   PetscFunctionBegin;
   if (ctx->r) PetscCall(VecScaleSkipInf(ctx->r, PetscAbsReal(PetscRealPart(scale))));
+  if (ctx->c) PetscCall(VecScale(ctx->c, scale));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
 static PetscErrorCode QPCAddLagrangianGradient_Quadratic(QPC qpc, Vec x, Vec r, char kkt_name[], size_t kkt_name_len, PetscBool *avail)
 {
   QPC_Quadratic     *ctx = (QPC_Quadratic *)qpc->data;
-  const PetscScalar *x_a, *l_a;
+  const PetscScalar *x_a, *l_a, *c_a = NULL;
   PetscScalar       *r_a;
   PetscInt           n_local, m, i, idx0, idx1;
   PetscBool          inv;
 
   PetscFunctionBegin;
-  if (kkt_name) PetscCall(PetscStrlcat(kkt_name, " + 2*lambda_q*x", kkt_name_len));
+  if (kkt_name) PetscCall(PetscStrlcat(kkt_name, ctx->c ? " + 2*lambda_q*(x-c)" : " + 2*lambda_q*x", kkt_name_len));
   if (!ctx->l) {
     *avail = PETSC_FALSE;
     PetscFunctionReturn(PETSC_SUCCESS);
@@ -461,6 +528,7 @@ static PetscErrorCode QPCAddLagrangianGradient_Quadratic(QPC qpc, Vec x, Vec r, 
   PetscCheck(n_local == 2 * m, PETSC_COMM_SELF, PETSC_ERR_ARG_SIZ, "Local size of x (%" PetscInt_FMT ") must be twice the local size of multiplier vector l (%" PetscInt_FMT ")", n_local, m);
 
   PetscCall(VecGetArrayRead(ctx->l, &l_a));
+  if (ctx->c) PetscCall(VecGetArrayRead(ctx->c, &c_a));
   PetscCall(VecGetArray(r, &r_a));
   if (x == r) x_a = r_a;
   else PetscCall(VecGetArrayRead(x, &x_a));
@@ -468,12 +536,13 @@ static PetscErrorCode QPCAddLagrangianGradient_Quadratic(QPC qpc, Vec x, Vec r, 
   for (i = 0; i < m; i++) {
     idx0 = 2 * i;
     idx1 = 2 * i + 1;
-    r_a[idx0] += 2.0 * l_a[i] * x_a[idx0];
-    r_a[idx1] += 2.0 * l_a[i] * x_a[idx1];
+    r_a[idx0] += 2.0 * l_a[i] * (x_a[idx0] - (c_a ? c_a[idx0] : 0.0));
+    r_a[idx1] += 2.0 * l_a[i] * (x_a[idx1] - (c_a ? c_a[idx1] : 0.0));
   }
 
   if (x != r) PetscCall(VecRestoreArrayRead(x, &x_a));
   PetscCall(VecRestoreArray(r, &r_a));
+  if (ctx->c) PetscCall(VecRestoreArrayRead(ctx->c, &c_a));
   PetscCall(VecRestoreArrayRead(ctx->l, &l_a));
   *avail = PETSC_TRUE;
   PetscFunctionReturn(PETSC_SUCCESS);
@@ -482,10 +551,10 @@ static PetscErrorCode QPCAddLagrangianGradient_Quadratic(QPC qpc, Vec x, Vec r, 
 static PetscErrorCode QPCComputeMultipliers_Quadratic(QPC qpc, Vec x, Vec g)
 {
   QPC_Quadratic     *ctx = (QPC_Quadratic *)qpc->data;
-  const PetscScalar *x_a, *g_a, *r_a;
+  const PetscScalar *x_a, *g_a, *r_a, *c_a = NULL;
   PetscScalar       *l_a;
   PetscInt           n_local, m, i, idx0, idx1;
-  PetscReal          x0, x1, g0, g1, r, norm_x_sq, norm_x;
+  PetscReal          dx0, dx1, g0, g1, r, norm_dx_sq, norm_dx;
 
   PetscFunctionBegin;
   PetscCheck(ctx->r && ctx->l, PetscObjectComm((PetscObject)qpc), PETSC_ERR_ORDER, "Radii vector r must be set with QPCQuadraticSet() before QPCComputeMultipliers()");
@@ -496,21 +565,22 @@ static PetscErrorCode QPCComputeMultipliers_Quadratic(QPC qpc, Vec x, Vec g)
   PetscCall(VecGetArrayRead(x, &x_a));
   PetscCall(VecGetArrayRead(g, &g_a));
   PetscCall(VecGetArrayRead(ctx->r, &r_a));
+  if (ctx->c) PetscCall(VecGetArrayRead(ctx->c, &c_a));
   PetscCall(VecGetArray(ctx->l, &l_a));
 
   for (i = 0; i < m; i++) {
-    idx0      = 2 * i;
-    idx1      = 2 * i + 1;
-    x0        = PetscRealPart(x_a[idx0]);
-    x1        = PetscRealPart(x_a[idx1]);
-    r         = PetscRealPart(r_a[i]);
-    norm_x_sq = x0 * x0 + x1 * x1;
-    norm_x    = PetscSqrtReal(norm_x_sq);
+    idx0       = 2 * i;
+    idx1       = 2 * i + 1;
+    dx0        = PetscRealPart(x_a[idx0]) - (c_a ? PetscRealPart(c_a[idx0]) : 0.0);
+    dx1        = PetscRealPart(x_a[idx1]) - (c_a ? PetscRealPart(c_a[idx1]) : 0.0);
+    r          = PetscRealPart(r_a[i]);
+    norm_dx_sq = dx0 * dx0 + dx1 * dx1;
+    norm_dx    = PetscSqrtReal(norm_dx_sq);
 
-    if (r < PETSC_INFINITY && r - norm_x <= qpc->astol && norm_x > qpc->astol) {
+    if (r < PETSC_INFINITY && r - norm_dx <= qpc->astol && norm_dx > qpc->astol) {
       g0     = PetscRealPart(g_a[idx0]);
       g1     = PetscRealPart(g_a[idx1]);
-      l_a[i] = PetscMax(-(g0 * x0 + g1 * x1) / (2.0 * norm_x_sq), 0.0);
+      l_a[i] = PetscMax(-(g0 * dx0 + g1 * dx1) / (2.0 * norm_dx_sq), 0.0);
     } else {
       l_a[i] = 0.0;
     }
@@ -519,6 +589,7 @@ static PetscErrorCode QPCComputeMultipliers_Quadratic(QPC qpc, Vec x, Vec g)
   PetscCall(VecRestoreArrayRead(x, &x_a));
   PetscCall(VecRestoreArrayRead(g, &g_a));
   PetscCall(VecRestoreArrayRead(ctx->r, &r_a));
+  if (ctx->c) PetscCall(VecRestoreArrayRead(ctx->c, &c_a));
   PetscCall(VecRestoreArray(ctx->l, &l_a));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
@@ -557,15 +628,58 @@ static PetscErrorCode QPCScaleMultipliers_Quadratic(QPC src, QPC dst, PetscScala
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
+static PetscErrorCode QPCSupportFunction_Quadratic(QPC qpc, Vec v, PetscReal *val_local)
+{
+  QPC_Quadratic     *ctx = (QPC_Quadratic *)qpc->data;
+  const PetscScalar *v_a, *r_a, *c_a = NULL;
+  PetscInt           n_local, m, i, idx0, idx1;
+  PetscReal          sum = 0.0, v0, v1, norm_v, r;
+
+  PetscFunctionBegin;
+  PetscCall(VecGetLocalSize(v, &n_local));
+  PetscCall(VecGetLocalSize(ctx->r, &m));
+  PetscCheck(n_local == 2 * m, PETSC_COMM_SELF, PETSC_ERR_ARG_SIZ, "Local size of v (%" PetscInt_FMT ") must be twice the local size of radii vector r (%" PetscInt_FMT ")", n_local, m);
+
+  PetscCall(VecGetArrayRead(v, &v_a));
+  PetscCall(VecGetArrayRead(ctx->r, &r_a));
+  if (ctx->c) PetscCall(VecGetArrayRead(ctx->c, &c_a));
+
+  for (i = 0; i < m; i++) {
+    idx0   = 2 * i;
+    idx1   = 2 * i + 1;
+    v0     = PetscRealPart(v_a[idx0]);
+    v1     = PetscRealPart(v_a[idx1]);
+    norm_v = PetscSqrtReal(v0 * v0 + v1 * v1);
+    r      = PetscRealPart(r_a[i]);
+    if (norm_v > 0.0) {
+      if (r >= PETSC_INFINITY) {
+        sum = PETSC_INFINITY;
+        break;
+      }
+      sum += r * norm_v;
+      if (c_a) sum += PetscRealPart(c_a[idx0]) * v0 + PetscRealPart(c_a[idx1]) * v1;
+    }
+  }
+
+  PetscCall(VecRestoreArrayRead(v, &v_a));
+  PetscCall(VecRestoreArrayRead(ctx->r, &r_a));
+  if (ctx->c) PetscCall(VecRestoreArrayRead(ctx->c, &c_a));
+  *val_local = sum;
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
 static PetscErrorCode QPCDestroy_Quadratic(QPC qpc)
 {
   QPC_Quadratic *ctx = (QPC_Quadratic *)qpc->data;
 
   PetscFunctionBegin;
   PetscCall(VecDestroy(&ctx->r));
+  PetscCall(VecDestroy(&ctx->c));
   PetscCall(VecDestroy(&ctx->l));
   PetscCall(PetscObjectComposeFunction((PetscObject)qpc, "QPCQuadraticSet_Quadratic_C", NULL));
   PetscCall(PetscObjectComposeFunction((PetscObject)qpc, "QPCQuadraticGet_Quadratic_C", NULL));
+  PetscCall(PetscObjectComposeFunction((PetscObject)qpc, "QPCQuadraticSetCenter_Quadratic_C", NULL));
+  PetscCall(PetscObjectComposeFunction((PetscObject)qpc, "QPCQuadraticGetCenter_Quadratic_C", NULL));
   PetscCall(PetscObjectComposeFunction((PetscObject)qpc, "QPCQuadraticGetMultipliers_Quadratic_C", NULL));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
@@ -600,14 +714,18 @@ PERMON_EXTERN PetscErrorCode QPCCreate_Quadratic(QPC qpc)
   qpc->ops->computemultipliers     = QPCComputeMultipliers_Quadratic;
   qpc->ops->multipliersvalid       = QPCMultipliersValid_Quadratic;
   qpc->ops->scalemultipliers       = QPCScaleMultipliers_Quadratic;
+  qpc->ops->supportfunction        = QPCSupportFunction_Quadratic;
 
   /* set type-specific functions */
   PetscCall(PetscObjectComposeFunction((PetscObject)qpc, "QPCQuadraticSet_Quadratic_C", QPCQuadraticSet_Quadratic));
   PetscCall(PetscObjectComposeFunction((PetscObject)qpc, "QPCQuadraticGet_Quadratic_C", QPCQuadraticGet_Quadratic));
+  PetscCall(PetscObjectComposeFunction((PetscObject)qpc, "QPCQuadraticSetCenter_Quadratic_C", QPCQuadraticSetCenter_Quadratic));
+  PetscCall(PetscObjectComposeFunction((PetscObject)qpc, "QPCQuadraticGetCenter_Quadratic_C", QPCQuadraticGetCenter_Quadratic));
   PetscCall(PetscObjectComposeFunction((PetscObject)qpc, "QPCQuadraticGetMultipliers_Quadratic_C", QPCQuadraticGetMultipliers_Quadratic));
 
   /* initialize type-specific inner data */
   ctx->r = NULL;
+  ctx->c = NULL;
   ctx->l = NULL;
   PetscFunctionReturn(PETSC_SUCCESS);
 }
@@ -664,6 +782,56 @@ PetscErrorCode QPCQuadraticGet(QPC qpc, Vec *r)
   PetscValidHeaderSpecific(qpc, QPC_CLASSID, 1);
   PetscAssertPointer(r, 2);
   PetscUseMethod(qpc, "QPCQuadraticGet_Quadratic_C", (QPC, Vec *), (qpc, r));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+/*@
+  QPCQuadraticSetCenter - Sets the optional center vector for shifted quadratic (2D disk) constraints
+  $(x_{2i} - c_{2i})^2 + (x_{2i+1} - c_{2i+1})^2 \le r_i^2$. Pass `NULL` to center at the origin.
+
+  Collective
+
+  Input Parameters:
++ qpc - QPC instance
+- c   - center vector of length twice that of `r`, or `NULL` for the origin
+
+  Level: intermediate
+
+.seealso: `QPCCreateQuadratic()`, `QPCQuadraticGetCenter()`, `QPCQuadraticSet()`, `QPCShift()`
+@*/
+PetscErrorCode QPCQuadraticSetCenter(QPC qpc, Vec c)
+{
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qpc, QPC_CLASSID, 1);
+  if (c) {
+    PetscValidHeaderSpecific(c, VEC_CLASSID, 2);
+    PetscCheckSameComm(qpc, 1, c, 2);
+  }
+  PetscUseMethod(qpc, "QPCQuadraticSetCenter_Quadratic_C", (QPC, Vec), (qpc, c));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+/*@
+  QPCQuadraticGetCenter - Gets the optional center vector of shifted quadratic constraints (`NULL` if centered at the origin).
+
+  Not Collective
+
+  Input Parameter:
+. qpc - QPC instance
+
+  Output Parameter:
+. c - pointer to the center vector (may be `NULL`)
+
+  Level: intermediate
+
+.seealso: `QPCCreateQuadratic()`, `QPCQuadraticSetCenter()`, `QPCQuadraticGet()`
+@*/
+PetscErrorCode QPCQuadraticGetCenter(QPC qpc, Vec *c)
+{
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qpc, QPC_CLASSID, 1);
+  PetscAssertPointer(c, 2);
+  PetscUseMethod(qpc, "QPCQuadraticGetCenter_Quadratic_C", (QPC, Vec *), (qpc, c));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 

@@ -492,18 +492,19 @@ PetscErrorCode QPCProject(QPC qpc, Vec x, Vec Px)
   PetscCall(QPCSetUp(qpc));
 
   /* at first, copy the values of x to be sure that also unconstrained components will be set */
-  PetscCall(VecCopy(x, Px));
+  if (x != Px) PetscCall(VecCopy(x, Px));
 
   /* get the subvectors to send them to appropriate QPC type function */
   PetscCall(QPCGetSubvector(qpc, Px, &Px_sub));
-  PetscCall(QPCGetSubvector(qpc, x, &x_sub));
+  if (x == Px) x_sub = Px_sub;
+  else PetscCall(QPCGetSubvector(qpc, x, &x_sub));
 
   /* make projection */
   PetscUseTypeMethod(qpc, project, x_sub, Px_sub);
 
   /* restore subvectors */
+  if (x != Px) PetscCall(QPCRestoreSubvector(qpc, x, &x_sub));
   PetscCall(QPCRestoreSubvector(qpc, Px, &Px_sub));
-  PetscCall(QPCRestoreSubvector(qpc, x, &x_sub));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
@@ -847,5 +848,43 @@ PetscErrorCode QPCScaleMultipliers(QPC src, QPC dst, PetscScalar scale_A, PetscS
   PetscValidLogicalCollectiveScalar(src, scale_A, 3);
   PetscValidLogicalCollectiveScalar(src, scale_b, 4);
   PetscUseTypeMethod(src, scalemultipliers, dst, scale_A, scale_b);
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+/*@
+  QPCSupportFunction - Evaluates the support function $\sigma_\Lambda(v) = \sup_{x \in \Lambda} x^T v$ of the feasible set $\Lambda$ represented by `qpc`.
+
+  Collective
+
+  Input Parameters:
++ qpc - the `QPC`
+- v   - dual-space vector at which to evaluate the support function
+
+  Output Parameter:
+. val - value of the support function (`PETSC_INFINITY` if unbounded above)
+
+  Level: developer
+
+.seealso: `QPSetDualQPC()`, `QPComputeObjective()`
+@*/
+PetscErrorCode QPCSupportFunction(QPC qpc, Vec v, PetscReal *val)
+{
+  Vec       v_sub;
+  PetscReal val_local;
+  PetscBool isinf_local, isinf;
+
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qpc, QPC_CLASSID, 1);
+  PetscValidHeaderSpecific(v, VEC_CLASSID, 2);
+  PetscAssertPointer(val, 3);
+  PetscCheckSameComm(qpc, 1, v, 2);
+  PetscCheck(qpc->ops->supportfunction, PetscObjectComm((PetscObject)qpc), PETSC_ERR_SUP, "QPC type %s", ((PetscObject)qpc)->type_name);
+  PetscCall(QPCGetSubvector(qpc, v, &v_sub));
+  PetscUseTypeMethod(qpc, supportfunction, v_sub, &val_local);
+  PetscCall(QPCRestoreSubvector(qpc, v, &v_sub));
+  isinf_local = (PetscBool)(val_local >= PETSC_INFINITY);
+  PetscCallMPI(MPI_Allreduce(&isinf_local, &isinf, 1, MPI_C_BOOL, MPI_LOR, PetscObjectComm((PetscObject)qpc)));
+  if (isinf) *val = PETSC_INFINITY;
+  else PetscCallMPI(MPI_Allreduce(&val_local, val, 1, MPIU_REAL, MPIU_SUM, PetscObjectComm((PetscObject)qpc)));
   PetscFunctionReturn(PETSC_SUCCESS);
 }

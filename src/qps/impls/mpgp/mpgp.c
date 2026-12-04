@@ -667,15 +667,16 @@ PetscErrorCode QPSDestroy_MPGP(QPS qps)
 
 PetscErrorCode QPSIsQPCompatible_MPGP(QPS qps, QP qp, PetscBool *flg)
 {
-  Mat Beq, Bineq;
+  Mat Beq, Bineq, Bdual;
   Vec ceq, cineq;
   QPC qpc;
 
   PetscFunctionBegin;
   PetscCall(QPGetEq(qp, &Beq, &ceq));
   PetscCall(QPGetIneq(qp, &Bineq, &cineq));
+  PetscCall(QPGetDualQPC(qp, &Bdual, NULL, NULL));
   PetscCall(QPGetQPC(qp, &qpc));
-  if (Beq || ceq || Bineq || cineq || !qpc) {
+  if (Beq || ceq || Bineq || cineq || Bdual || !qpc) {
     *flg = PETSC_FALSE;
   } else {
     PetscCall(PetscObjectTypeCompareAny((PetscObject)qpc, flg, QPCBOX, QPCQUADRATIC, ""));

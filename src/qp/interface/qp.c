@@ -106,6 +106,10 @@ PetscErrorCode QPCreate(MPI_Comm comm, QP *qp_new)
   qp->BI                   = NULL;
   qp->cI                   = NULL;
   qp->lambda_I             = NULL;
+  qp->BDual                = NULL;
+  qp->cDual                = NULL;
+  qp->lambda_dual          = NULL;
+  qp->qpc_dual             = NULL;
   qp->B                    = NULL;
   qp->c                    = NULL;
   qp->lambda               = NULL;
@@ -175,6 +179,8 @@ PetscErrorCode QPDuplicate(QP qp1, QPDuplicateOption opt, QP *qp2)
   qp2_->BE_nest_count = qp1->BE_nest_count;
   PetscCall(QPSetIneq(qp2_, qp1->BI, qp1->cI));
   PetscCall(QPSetIneqMultiplier(qp2_, qp1->lambda_I));
+  PetscCall(QPSetDualQPC(qp2_, qp1->BDual, qp1->cDual, qp1->qpc_dual));
+  PetscCall(QPSetDualQPCMultiplier(qp2_, qp1->lambda_dual));
   PetscCall(QPSetInitialVector(qp2_, qp1->x));
   PetscCall(QPSetOperator(qp2_, qp1->A));
   PetscCall(QPSetOperatorNullSpace(qp2_, qp1->R));
@@ -230,10 +236,11 @@ PetscErrorCode QPCompareEqMultiplierWithLeastSquare(QP qp, PetscReal *norm)
 @*/
 PetscErrorCode QPViewKKT(QP qp, PetscViewer viewer)
 {
-  PetscReal   normb = 0.0, norm = 0.0;
+  PetscReal   normb = 0.0, norm = 0.0, sigma = 0.0;
   PetscScalar dot = 0.0;
-  Vec         x, b, cE, cI, r, o, t;
-  Mat         A, BE, BI;
+  Vec         x, b, cE, cI, cDual, r, o, t;
+  Mat         A, BE, BI, BDual;
+  QPC         qpc_dual;
   PetscBool   flg = PETSC_FALSE, compare_lambda_E = PETSC_FALSE, notavail;
   MPI_Comm    comm;
   char       *kkt_name;
@@ -259,6 +266,7 @@ PetscErrorCode QPViewKKT(QP qp, PetscViewer viewer)
   PetscCall(QPGetRhs(qp, &b));
   PetscCall(QPGetEq(qp, &BE, &cE));
   PetscCall(QPGetIneq(qp, &BI, &cI));
+  PetscCall(QPGetDualQPC(qp, &BDual, &cDual, &qpc_dual));
   PetscCall(QPGetSolutionVector(qp, &x));
   PetscCall(VecNorm(b, NORM_2, &normb));
 
@@ -268,6 +276,8 @@ PetscErrorCode QPViewKKT(QP qp, PetscViewer viewer)
   if (BE && !cE) PetscCall(PetscViewerASCIIPrintf(viewer, "||cE|| = 0.00e-00    max(cE) = 0.00e-00 = cE(0)    min(cE) = 0.00e-00 = cE(0)\n"));
   if (cI) QPView_Vec(viewer, cI, "cI");
   if (BI && !cI) PetscCall(PetscViewerASCIIPrintf(viewer, "||cI|| = 0.00e-00    max(cI) = 0.00e-00 = cI(0)    min(cI) = 0.00e-00 = cI(0)\n"));
+  if (cDual) QPView_Vec(viewer, cDual, "cDual");
+  if (BDual && !cDual) PetscCall(PetscViewerASCIIPrintf(viewer, "||cDual|| = 0.00e-00    max(cDual) = 0.00e-00 = cDual(0)    min(cDual) = 0.00e-00 = cDual(0)\n"));
 
   PetscCall(VecDuplicate(b, &r));
   PetscCall(QPComputeLagrangianGradient(qp, x, r, &kkt_name));
@@ -351,6 +361,38 @@ PetscErrorCode QPViewKKT(QP qp, PetscViewer viewer)
     PetscCall(VecDestroy(&t));
   }
 
+  if (BDual) {
+    PetscCall(VecIsInvalidated(qp->lambda_dual, &notavail));
+    if (!notavail) {
+      PetscCall(VecDuplicate(qp->lambda_dual, &r));
+      PetscCall(VecDuplicate(r, &t));
+
+      /* dual feasibility: lambda_dual in qpc_dual => ||lambda_dual - P(lambda_dual)|| */
+      PetscCall(QPCProject(qpc_dual, qp->lambda_dual, t));
+      PetscCall(VecAYPX(t, -1.0, qp->lambda_dual));
+      PetscCall(VecNorm(t, NORM_2, &norm));
+      PetscCall(PetscViewerASCIIPrintf(viewer, "r = ||lam_d - P(lam_d)|| = %.2e    r/||b|| = %.2e\n", (double)norm, (double)norm / (double)normb));
+
+      /* complementarity: sigma(BDual*x-cDual) - lambda_dual'*(BDual*x-cDual) = 0 */
+      PetscCall(MatMult(BDual, x, r));
+      if (cDual) PetscCall(VecAXPY(r, -1.0, cDual));
+      PetscCall(QPCSupportFunction(qpc_dual, r, &sigma));
+      PetscCall(VecDot(qp->lambda_dual, r, &dot));
+      norm = (sigma >= PETSC_INFINITY) ? PETSC_INFINITY : PetscAbsReal(sigma - PetscRealPart(dot));
+      if (cDual) {
+        PetscCall(PetscViewerASCIIPrintf(viewer, "r = |sig(BD*x-cD)-lam'*v|= %.2e    r/||b|| = %.2e\n", (double)norm, (double)norm / (double)normb));
+      } else {
+        PetscCall(PetscViewerASCIIPrintf(viewer, "r = |sig(BD*x)-lam'*BD*x|= %.2e    r/||b|| = %.2e\n", (double)norm, (double)norm / (double)normb));
+      }
+
+      PetscCall(VecDestroy(&r));
+      PetscCall(VecDestroy(&t));
+    } else {
+      PetscCall(PetscViewerASCIIPrintf(viewer, "r = ||lam_d - P(lam_d)|| not available\n"));
+      PetscCall(PetscViewerASCIIPrintf(viewer, "r = |sig(BD*x)-lam'*BD*x| not available\n"));
+    }
+  }
+
   if (qp->qpc) PetscCall(QPCViewKKT(qp->qpc, x, normb, viewer));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
@@ -370,9 +412,9 @@ PetscErrorCode QPViewKKT(QP qp, PetscViewer viewer)
 @*/
 PetscErrorCode QPView(QP qp, PetscViewer viewer)
 {
-  Vec       b, cE, cI;
-  Mat       A, R, BE, BI;
-  QPC       qpc;
+  Vec       b, cE, cI, cDual;
+  Mat       A, R, BE, BI, BDual;
+  QPC       qpc, qpc_dual;
   PetscBool iascii;
   MPI_Comm  comm;
   QP        childDual;
@@ -395,6 +437,7 @@ PetscErrorCode QPView(QP qp, PetscViewer viewer)
   PetscCall(QPGetRhs(qp, &b));
   PetscCall(QPGetEq(qp, &BE, &cE));
   PetscCall(QPGetIneq(qp, &BI, &cI));
+  PetscCall(QPGetDualQPC(qp, &BDual, &cDual, &qpc_dual));
   PetscCall(QPGetQPC(qp, &qpc));
   PetscCall(QPChainFind(qp, (PetscErrorCode (*)(QP))QPTDualize, &childDual));
 
@@ -407,6 +450,9 @@ PetscErrorCode QPView(QP qp, PetscViewer viewer)
   PetscCall(QPView_PrintObjectLoaded(viewer, cE, "linear eq. constraint RHS"));
   PetscCall(QPView_PrintObjectLoaded(viewer, BI, "linear ineq. constraint"));
   PetscCall(QPView_PrintObjectLoaded(viewer, cI, "linear ineq. constraint RHS"));
+  PetscCall(QPView_PrintObjectLoaded(viewer, BDual, "linear dual-QPC constraint"));
+  PetscCall(QPView_PrintObjectLoaded(viewer, cDual, "linear dual-QPC RHS"));
+  PetscCall(QPView_PrintObjectLoaded(viewer, qpc_dual, "dual QPC"));
   PetscCall(QPView_PrintObjectLoaded(viewer, qpc, "QPC"));
 
   if (A) PetscCall(MatPrintInfo(A));
@@ -416,6 +462,9 @@ PetscErrorCode QPView(QP qp, PetscViewer viewer)
   if (cE) PetscCall(VecPrintInfo(cE));
   if (BI) PetscCall(MatPrintInfo(BI));
   if (cI) PetscCall(VecPrintInfo(cI));
+  if (BDual) PetscCall(MatPrintInfo(BDual));
+  if (cDual) PetscCall(VecPrintInfo(cDual));
+  if (qpc_dual) PetscCall(QPCView(qpc_dual, viewer));
   if (qpc) PetscCall(QPCView(qpc, viewer));
   PetscFunctionReturn(PETSC_SUCCESS);
 }
@@ -442,6 +491,7 @@ PetscErrorCode QPReset(QP qp)
   PetscCall(MatDestroy(&qp->R));
   PetscCall(MatDestroy(&qp->BE));
   PetscCall(MatDestroy(&qp->BI));
+  PetscCall(MatDestroy(&qp->BDual));
   PetscCall(MatDestroy(&qp->B));
 
   PetscCall(VecDestroy(&qp->b));
@@ -452,12 +502,15 @@ PetscErrorCode QPReset(QP qp)
   PetscCall(VecDestroy(&qp->Bt_lambda));
   PetscCall(VecDestroy(&qp->cI));
   PetscCall(VecDestroy(&qp->lambda_I));
+  PetscCall(VecDestroy(&qp->cDual));
+  PetscCall(VecDestroy(&qp->lambda_dual));
   PetscCall(VecDestroy(&qp->c));
   PetscCall(VecDestroy(&qp->lambda));
 
   PetscCall(PCDestroy(&qp->pc));
 
   PetscCall(QPCDestroy(&qp->qpc));
+  PetscCall(QPCDestroy(&qp->qpc_dual));
 
   PetscCall(QPPFDestroy(&qp->pf));
   qp->setupcalled = PETSC_FALSE;
@@ -468,11 +521,10 @@ PetscErrorCode QPReset(QP qp)
 PetscErrorCode QPSetUpInnerObjects(QP qp)
 {
   MPI_Comm comm;
-  PetscInt i;
-  Mat      Bs[2];
-  IS       rows[2];
-  Vec      cs[2], c[2];
-  Vec      lambdas[2];
+  PetscInt i, nblocks = 0;
+  Mat      Bs[3];
+  IS       rows[3];
+  Vec      cs[3], lambdas[3], csub;
 
   PermonTracedFunctionBegin;
   PetscValidHeaderSpecific(qp, QP_CLASSID, 1);
@@ -495,61 +547,63 @@ PetscErrorCode QPSetUpInnerObjects(QP qp)
     PetscCall(MatCreateVecs(qp->BE, NULL, &qp->lambda_E));
     PetscCall(VecInvalidate(qp->lambda_E));
   }
-  if (!qp->BE) { PetscCall(VecDestroy(&qp->lambda_E)); }
+  if (!qp->BE) PetscCall(VecDestroy(&qp->lambda_E));
 
   if (qp->BI && !qp->lambda_I) {
     PetscCall(MatCreateVecs(qp->BI, NULL, &qp->lambda_I));
     PetscCall(VecInvalidate(qp->lambda_I));
   }
-  if (!qp->BI) { PetscCall(VecDestroy(&qp->lambda_I)); }
+  if (!qp->BI) PetscCall(VecDestroy(&qp->lambda_I));
 
-  if ((qp->BE || qp->BI) && !qp->B) {
+  if (qp->BDual && !qp->lambda_dual) {
+    PetscCall(MatCreateVecs(qp->BDual, NULL, &qp->lambda_dual));
+    PetscCall(VecInvalidate(qp->lambda_dual));
+  }
+  if (!qp->BDual) PetscCall(VecDestroy(&qp->lambda_dual));
+
+  if ((qp->BE || qp->BI || qp->BDual) && !qp->B) {
     PetscCall(VecDestroy(&qp->c));
+    if (qp->BE) {
+      Bs[nblocks]      = qp->BE;
+      cs[nblocks]      = qp->cE;
+      lambdas[nblocks] = qp->lambda_E;
+      nblocks++;
+    }
+    if (qp->BI) {
+      Bs[nblocks]      = qp->BI;
+      cs[nblocks]      = qp->cI;
+      lambdas[nblocks] = qp->lambda_I;
+      nblocks++;
+    }
+    if (qp->BDual) {
+      Bs[nblocks]      = qp->BDual;
+      cs[nblocks]      = qp->cDual;
+      lambdas[nblocks] = qp->lambda_dual;
+      nblocks++;
+    }
 
-    if (qp->BE && !qp->BI) {
-      PetscCall(PetscObjectReference((PetscObject)(qp->B = qp->BE)));
-      PetscCall(PetscObjectReference((PetscObject)(qp->lambda = qp->lambda_E)));
-      PetscCall(PetscObjectReference((PetscObject)(qp->c = qp->cE)));
-    } else if (!qp->BE && qp->BI) {
-      PetscCall(PetscObjectReference((PetscObject)(qp->B = qp->BI)));
-      PetscCall(PetscObjectReference((PetscObject)(qp->lambda = qp->lambda_I)));
-      PetscCall(PetscObjectReference((PetscObject)(qp->c = qp->cI)));
+    if (nblocks == 1) {
+      PetscCall(PetscObjectReference((PetscObject)(qp->B = Bs[0])));
+      PetscCall(PetscObjectReference((PetscObject)(qp->lambda = lambdas[0])));
+      if (cs[0]) PetscCall(PetscObjectReference((PetscObject)(qp->c = cs[0])));
     } else {
-      PetscCall(PetscObjectReference((PetscObject)(Bs[0] = qp->BE)));
-      PetscCall(PetscObjectReference((PetscObject)(lambdas[0] = qp->lambda_E)));
-      if (qp->cE) {
-        PetscCall(PetscObjectReference((PetscObject)(cs[0] = qp->cE)));
-      } else {
-        PetscCall(MatCreateVecs(Bs[0], NULL, &cs[0]));
-        PetscCall(VecSet(cs[0], 0.0));
-      }
+      PetscBool has_c = PETSC_FALSE;
 
-      PetscCall(PetscObjectReference((PetscObject)(Bs[1] = qp->BI)));
-      PetscCall(PetscObjectReference((PetscObject)(lambdas[1] = qp->lambda_I)));
-      if (qp->cI) {
-        PetscCall(PetscObjectReference((PetscObject)(cs[1] = qp->cI)));
-      } else {
-        PetscCall(MatCreateVecs(Bs[1], NULL, &cs[1]));
-        PetscCall(VecSet(cs[1], 0.0));
-      }
+      for (i = 0; i < nblocks; i++)
+        if (cs[i]) has_c = PETSC_TRUE;
 
-      PetscCall(MatCreateNestPermon(comm, 2, NULL, 1, NULL, Bs, &qp->B));
-      PetscCall(MatCreateVecs(qp->B, NULL, &qp->c));
+      PetscCall(MatCreateNestPermon(comm, nblocks, NULL, 1, NULL, Bs, &qp->B));
       PetscCall(PetscObjectSetName((PetscObject)qp->B, "B"));
-      PetscCall(PetscObjectSetName((PetscObject)qp->c, "c"));
-
-      /* copy cE,cI to c */
-      PetscCall(MatNestGetISs(qp->B, rows, NULL));
-      for (i = 0; i < 2; i++) {
-        PetscCall(VecGetSubVector(qp->c, rows[i], &c[i]));
-        PetscCall(VecCopy(cs[i], c[i]));
-        PetscCall(VecRestoreSubVector(qp->c, rows[i], &c[i]));
-      }
-
-      for (i = 0; i < 2; i++) {
-        PetscCall(MatDestroy(&Bs[i]));
-        PetscCall(VecDestroy(&cs[i]));
-        PetscCall(VecDestroy(&lambdas[i]));
+      if (has_c) {
+        PetscCall(MatCreateVecs(qp->B, NULL, &qp->c));
+        PetscCall(PetscObjectSetName((PetscObject)qp->c, "c"));
+        PetscCall(MatNestGetISs(qp->B, rows, NULL));
+        for (i = 0; i < nblocks; i++) {
+          PetscCall(VecGetSubVector(qp->c, rows[i], &csub));
+          if (cs[i]) PetscCall(VecCopy(cs[i], csub));
+          else PetscCall(VecZeroEntries(csub));
+          PetscCall(VecRestoreSubVector(qp->c, rows[i], &csub));
+        }
       }
     }
   }
@@ -614,7 +668,7 @@ PetscErrorCode QPCompute_BEt_lambda(QP qp, Vec *BEt_lambda)
   *BEt_lambda = NULL;
   if (!qp->BE) PetscFunctionReturn(PETSC_SUCCESS);
 
-  if (!qp->BI) {
+  if (!qp->BI && !qp->BDual) {
     PetscCall(VecIsInvalidated(qp->Bt_lambda, &flg));
     if (!flg) {
       PetscCall(VecDuplicate(qp->Bt_lambda, BEt_lambda));
@@ -640,9 +694,10 @@ PetscErrorCode QPCompute_BEt_lambda(QP qp, Vec *BEt_lambda)
 
 PetscErrorCode QPComputeLagrangianGradient(QP qp, Vec x, Vec r, char *kkt_name_[])
 {
-  Vec       b, cE, cI, Bt_lambda = NULL;
-  Mat       A, BE, BI;
-  PetscBool flg = PETSC_FALSE, avail = PETSC_TRUE;
+  Vec       b, cE, cI, cDual, Bt_lambda = NULL;
+  Mat       A, BE, BI, BDual;
+  QPC       qpc_dual;
+  PetscBool flg = PETSC_FALSE, avail = PETSC_TRUE, has_bt = PETSC_FALSE;
   char      kkt_name[256] = "A*x - b";
 
   PetscFunctionBegin;
@@ -651,6 +706,7 @@ PetscErrorCode QPComputeLagrangianGradient(QP qp, Vec x, Vec r, char *kkt_name_[
   PetscCall(QPGetRhs(qp, &b));
   PetscCall(QPGetEq(qp, &BE, &cE));
   PetscCall(QPGetIneq(qp, &BI, &cI));
+  PetscCall(QPGetDualQPC(qp, &BDual, &cDual, &qpc_dual));
 
   PetscCall(MatMult(A, x, r));
   PetscCall(VecAXPY(r, -1.0, b)); /* r = A*x - b */
@@ -671,12 +727,9 @@ PetscErrorCode QPComputeLagrangianGradient(QP qp, Vec x, Vec r, char *kkt_name_[
       goto endif;
     }
 
-    if (qp->BE) {
-      if (kkt_name_) PetscCall(PetscStrlcat(kkt_name, " + BE'*lambda_E", sizeof(kkt_name)));
-    }
-    if (qp->BI) {
-      if (kkt_name_) PetscCall(PetscStrlcat(kkt_name, " + BI'*lambda_I", sizeof(kkt_name)));
-    }
+    if (qp->BE && kkt_name_) PetscCall(PetscStrlcat(kkt_name, " + BE'*lambda_E", sizeof(kkt_name)));
+    if (qp->BI && kkt_name_) PetscCall(PetscStrlcat(kkt_name, " + BI'*lambda_I", sizeof(kkt_name)));
+    if (qp->BDual && kkt_name_) PetscCall(PetscStrlcat(kkt_name, " + BDual'*lambda_dual", sizeof(kkt_name)));
 
     if (qp->BE) {
       PetscCall(VecIsInvalidated(qp->lambda_E, &flg));
@@ -685,15 +738,28 @@ PetscErrorCode QPComputeLagrangianGradient(QP qp, Vec x, Vec r, char *kkt_name_[
         goto endif;
       }
       PetscCall(MatMultTranspose(BE, qp->lambda_E, Bt_lambda)); /* Bt_lambda = BE'*lambda_E */
+      has_bt = PETSC_TRUE;
     }
 
     if (qp->BI) {
       PetscCall(VecIsInvalidated(qp->lambda_I, &flg));
-      if (flg || !qp->BI->ops->multtransposeadd) {
+      if (flg || (has_bt ? !qp->BI->ops->multtransposeadd : !qp->BI->ops->multtranspose)) {
         avail = PETSC_FALSE;
         goto endif;
       }
-      PetscCall(MatMultTransposeAdd(BI, qp->lambda_I, Bt_lambda, Bt_lambda)); /* Bt_lambda = Bt_lambda + BI'*lambda_I */
+      if (has_bt) PetscCall(MatMultTransposeAdd(BI, qp->lambda_I, Bt_lambda, Bt_lambda));
+      else PetscCall(MatMultTranspose(BI, qp->lambda_I, Bt_lambda));
+      has_bt = PETSC_TRUE;
+    }
+
+    if (qp->BDual) {
+      PetscCall(VecIsInvalidated(qp->lambda_dual, &flg));
+      if (flg || (has_bt ? !qp->BDual->ops->multtransposeadd : !qp->BDual->ops->multtranspose)) {
+        avail = PETSC_FALSE;
+        goto endif;
+      }
+      if (has_bt) PetscCall(MatMultTransposeAdd(BDual, qp->lambda_dual, Bt_lambda, Bt_lambda));
+      else PetscCall(MatMultTranspose(BDual, qp->lambda_dual, Bt_lambda));
     }
   }
 endif:
@@ -771,8 +837,8 @@ PetscErrorCode QPComputeMissingQPCMultipliers(QP qp)
   PetscCall(QPSetUp(qp));
 
   PetscCall(QPGetQPC(qp, &qpc));
-  /* currently cannot handle BI together with QPC, leave multipliers untouched */
-  if (!qpc || qp->BI) PetscFunctionReturn(PETSC_SUCCESS);
+  /* currently cannot handle BI or BDual together with QPC, leave multipliers untouched */
+  if (!qpc || qp->BI || qp->BDual) PetscFunctionReturn(PETSC_SUCCESS);
 
   PetscCall(QPCMultipliersValid(qpc, &valid));
   if (valid) PetscFunctionReturn(PETSC_SUCCESS);
@@ -841,6 +907,17 @@ PetscErrorCode QPComputeObjective(QP qp, Vec x, PetscReal *f)
   PetscCall(VecAYPX(qp->xwork, -0.5, qp->b));
   PetscCall(VecDot(x, qp->xwork, &dot));
   *f = -PetscRealPart(dot);
+  if (qp->BDual) {
+    Vec       v;
+    PetscReal sigma;
+
+    PetscCall(MatCreateVecs(qp->BDual, NULL, &v));
+    PetscCall(MatMult(qp->BDual, x, v));
+    if (qp->cDual) PetscCall(VecAXPY(v, -1.0, qp->cDual));
+    PetscCall(QPCSupportFunction(qp->qpc_dual, v, &sigma));
+    PetscCall(VecDestroy(&v));
+    *f += sigma;
+  }
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
@@ -1337,6 +1414,152 @@ PetscErrorCode QPGetIneq(QP qp, Mat *Bineq, Vec *cineq)
 }
 
 /*@
+  QPSetDualQPC - Sets linear coupling constraints whose Lagrange multiplier belongs to a convex set defined by `qpc`:
+  $\max_{\lambda_{\text{dual}} \in \Lambda} \lambda_{\text{dual}}^T (B x - c)$.
+
+  Collective on QP
+
+  Input Parameters:
++ qp  - the `QP`
+. B   - linear coupling matrix (or `NULL` to clear)
+. c   - optional right-hand side vector subtracted from $B x$ (or `NULL` for zero)
+- qpc - `QPC` defining the feasible set $\Lambda$ for $\lambda_{\text{dual}}$ (must have `IS == NULL`; ignored if `B == NULL`)
+
+  Level: intermediate
+
+.seealso: `QPGetDualQPC()`, `QPGetDualQPCMultiplier()`, `QPTDualize()`
+@*/
+PetscErrorCode QPSetDualQPC(QP qp, Mat B, Vec c, QPC qpc)
+{
+  IS        qpc_is;
+  PetscReal norm;
+  PetscBool change = PETSC_FALSE;
+
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qp, QP_CLASSID, 1);
+
+  if (B) {
+    PetscValidHeaderSpecific(B, MAT_CLASSID, 2);
+    PetscCheckSameComm(qp, 1, B, 2);
+    PetscCheck(qpc, PetscObjectComm((PetscObject)qp), PETSC_ERR_ARG_NULL, "qpc must be specified when B is non-NULL");
+    PetscValidHeaderSpecific(qpc, QPC_CLASSID, 4);
+    PetscCheckSameComm(qp, 1, qpc, 4);
+    PetscCall(QPCGetIS(qpc, &qpc_is));
+    PetscCheck(!qpc_is, PetscObjectComm((PetscObject)qp), PETSC_ERR_ARG_INCOMP, "Dual QPC passed to QPSetDualQPC() must not have an index set IS");
+  } else {
+    if (c) {
+      c = NULL;
+      PetscCall(PetscInfo(qp, "null dual-QPC constraint matrix specified, the RHS vector will be ignored\n"));
+    }
+    qpc = NULL;
+  }
+
+  if (B != qp->BDual) {
+    if (B) PetscCall(PetscObjectReference((PetscObject)B));
+    PetscCall(MatDestroy(&qp->BDual));
+    PetscCall(MatDestroy(&qp->B));
+    PetscCall(QPSetDualQPCMultiplier(qp, NULL));
+    qp->BDual = B;
+    change    = PETSC_TRUE;
+  }
+
+  if (c) {
+    PetscValidHeaderSpecific(c, VEC_CLASSID, 3);
+    PetscCheckSameComm(qp, 1, c, 3);
+    PetscCall(VecNorm(c, NORM_2, &norm));
+    PetscCall(PermonDebug1("||cDual|| = %0.2e\n", norm));
+    if (norm < PETSC_MACHINE_EPSILON) {
+      PetscCall(PetscInfo(qp, "zero dual-QPC constraint RHS vector detected\n"));
+      c = NULL;
+    }
+  } else if (B) {
+    PetscCall(PetscInfo(qp, "null dual-QPC constraint RHS vector handled as zero vector\n"));
+  }
+
+  if (c != qp->cDual) {
+    if (c) PetscCall(PetscObjectReference((PetscObject)c));
+    PetscCall(VecDestroy(&qp->cDual));
+    PetscCall(VecDestroy(&qp->c));
+    qp->cDual = c;
+    change    = PETSC_TRUE;
+  }
+
+  if (qpc != qp->qpc_dual) {
+    if (qpc) PetscCall(PetscObjectReference((PetscObject)qpc));
+    PetscCall(QPCDestroy(&qp->qpc_dual));
+    qp->qpc_dual = qpc;
+    change       = PETSC_TRUE;
+  }
+
+  if (!B) PetscCall(VecDestroy(&qp->lambda_dual));
+
+  if (change && qp->changeListener) PetscCall((*qp->changeListener)(qp));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+/*@
+  QPGetDualQPC - Gets the linear dual-QPC coupling matrix, RHS vector, and constraint object.
+
+  Not Collective
+
+  Input Parameter:
+. qp - the `QP`
+
+  Output Parameters:
++ B   - linear coupling matrix
+. c   - RHS vector
+- qpc - dual `QPC` object
+
+  Level: intermediate
+
+  Note: All parameters can be `NULL` on input.
+
+.seealso: `QPSetDualQPC()`, `QPGetDualQPCMultiplier()`
+@*/
+PetscErrorCode QPGetDualQPC(QP qp, Mat *B, Vec *c, QPC *qpc)
+{
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qp, QP_CLASSID, 1);
+  if (B) {
+    PetscAssertPointer(B, 2);
+    *B = qp->BDual;
+  }
+  if (c) {
+    PetscAssertPointer(c, 3);
+    *c = qp->cDual;
+  }
+  if (qpc) {
+    PetscAssertPointer(qpc, 4);
+    *qpc = qp->qpc_dual;
+  }
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+/*@
+  QPGetDualQPCMultiplier - Gets the dual-QPC Lagrange multiplier vector.
+
+  Not Collective
+
+  Input Parameter:
+. qp - the `QP`
+
+  Output Parameter:
+. lambda - pointer to the multiplier vector
+
+  Level: intermediate
+
+.seealso: `QPSetDualQPC()`, `QPGetDualQPC()`
+@*/
+PetscErrorCode QPGetDualQPCMultiplier(QP qp, Vec *lambda)
+{
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qp, QP_CLASSID, 1);
+  PetscAssertPointer(lambda, 2);
+  *lambda = qp->lambda_dual;
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+/*@
    QPSetEq - Sets the equality constraints.
 
    Collective on QP
@@ -1828,6 +2051,24 @@ PetscErrorCode QPSetIneqMultiplier(QP qp, Vec lambda_I)
   PetscCall(VecDestroy(&qp->lambda));
   PetscCall(VecDestroy(&qp->Bt_lambda));
   qp->lambda_I = lambda_I;
+  if (qp->changeListener) PetscCall((*qp->changeListener)(qp));
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
+PetscErrorCode QPSetDualQPCMultiplier(QP qp, Vec lambda_dual)
+{
+  PetscFunctionBegin;
+  PetscValidHeaderSpecific(qp, QP_CLASSID, 1);
+  if (lambda_dual == qp->lambda_dual) PetscFunctionReturn(PETSC_SUCCESS);
+  if (lambda_dual) {
+    PetscValidHeaderSpecific(lambda_dual, VEC_CLASSID, 2);
+    PetscCheckSameComm(qp, 1, lambda_dual, 2);
+    PetscCall(PetscObjectReference((PetscObject)lambda_dual));
+  }
+  PetscCall(VecDestroy(&qp->lambda_dual));
+  PetscCall(VecDestroy(&qp->lambda));
+  PetscCall(VecDestroy(&qp->Bt_lambda));
+  qp->lambda_dual = lambda_dual;
   if (qp->changeListener) PetscCall((*qp->changeListener)(qp));
   PetscFunctionReturn(PETSC_SUCCESS);
 }

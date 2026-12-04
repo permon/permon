@@ -174,7 +174,7 @@ PetscErrorCode QPSDestroy_KSP(QPS qps)
 
 PetscErrorCode QPSIsQPCompatible_KSP(QPS qps, QP qp, PetscBool *flg)
 {
-  Mat Beq, Bineq;
+  Mat Beq, Bineq, Bdual;
   Vec ceq, cineq;
   QPC qpc;
 
@@ -182,8 +182,9 @@ PetscErrorCode QPSIsQPCompatible_KSP(QPS qps, QP qp, PetscBool *flg)
   *flg = PETSC_TRUE;
   PetscCall(QPGetEq(qp, &Beq, &ceq));
   PetscCall(QPGetIneq(qp, &Bineq, &cineq));
+  PetscCall(QPGetDualQPC(qp, &Bdual, NULL, NULL));
   PetscCall(QPGetQPC(qp, &qpc));
-  if (Beq || ceq || Bineq || cineq || qpc) { *flg = PETSC_FALSE; }
+  if (Beq || ceq || Bineq || cineq || Bdual || qpc) { *flg = PETSC_FALSE; }
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 

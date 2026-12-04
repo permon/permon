@@ -541,6 +541,45 @@ static PetscErrorCode QPCScaleMultipliers_Box(QPC src, QPC dst, PetscScalar scal
   PetscFunctionReturn(PETSC_SUCCESS);
 }
 
+static PetscErrorCode QPCSupportFunction_Box(QPC qpc, Vec v, PetscReal *val_local)
+{
+  QPC_Box           *ctx = (QPC_Box *)qpc->data;
+  const PetscScalar *v_a, *lb_a = NULL, *ub_a = NULL;
+  PetscInt           n_local, i;
+  PetscReal          sum = 0.0, vi, bi;
+
+  PetscFunctionBegin;
+  PetscCall(VecGetLocalSize(v, &n_local));
+  PetscCall(VecGetArrayRead(v, &v_a));
+  if (ctx->lb) PetscCall(VecGetArrayRead(ctx->lb, &lb_a));
+  if (ctx->ub) PetscCall(VecGetArrayRead(ctx->ub, &ub_a));
+
+  for (i = 0; i < n_local; i++) {
+    vi = PetscRealPart(v_a[i]);
+    if (vi > 0.0) {
+      if (!ub_a || PetscRealPart(ub_a[i]) >= PETSC_INFINITY) {
+        sum = PETSC_INFINITY;
+        break;
+      }
+      bi = PetscRealPart(ub_a[i]);
+      sum += vi * bi;
+    } else if (vi < 0.0) {
+      if (!lb_a || PetscRealPart(lb_a[i]) <= PETSC_NINFINITY) {
+        sum = PETSC_INFINITY;
+        break;
+      }
+      bi = PetscRealPart(lb_a[i]);
+      sum += vi * bi;
+    }
+  }
+
+  PetscCall(VecRestoreArrayRead(v, &v_a));
+  if (ctx->lb) PetscCall(VecRestoreArrayRead(ctx->lb, &lb_a));
+  if (ctx->ub) PetscCall(VecRestoreArrayRead(ctx->ub, &ub_a));
+  *val_local = sum;
+  PetscFunctionReturn(PETSC_SUCCESS);
+}
+
 PetscErrorCode QPCDestroy_Box(QPC qpc)
 {
   QPC_Box *ctx = (QPC_Box *)qpc->data;
@@ -590,6 +629,7 @@ PERMON_EXTERN PetscErrorCode QPCCreate_Box(QPC qpc)
   qpc->ops->computemultipliers     = QPCComputeMultipliers_Box;
   qpc->ops->multipliersvalid       = QPCMultipliersValid_Box;
   qpc->ops->scalemultipliers       = QPCScaleMultipliers_Box;
+  qpc->ops->supportfunction        = QPCSupportFunction_Box;
 
   /* set type-specific functions */
   PetscCall(PetscObjectComposeFunction((PetscObject)qpc, "QPCBoxSet_Box_C", QPCBoxSet_Box));

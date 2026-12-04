@@ -45,6 +45,12 @@ struct _p_QP {
   Vec cI;
   Vec lambda_I;
 
+  /* linear dual-QPC constraints: max_{lambda_dual in qpc_dual} lambda_dual'*(BDual*x - cDual) */
+  Mat BDual;
+  Vec cDual;
+  Vec lambda_dual;
+  QPC qpc_dual;
+
   /* separable convex constraints */
   QPC qpc;
 
@@ -79,4 +85,5 @@ PERMON_INTERN PetscErrorCode QPCompute_BEt_lambda(QP qp, Vec *BEt_lambda);
 PERMON_INTERN PetscErrorCode QPDefaultPostSolve(QP child, QP parent);
 PERMON_INTERN PetscErrorCode QPSetEqMultiplier(QP qp, Vec lambda_E);
 PERMON_INTERN PetscErrorCode QPSetIneqMultiplier(QP qp, Vec lambda_I);
+PERMON_INTERN PetscErrorCode QPSetDualQPCMultiplier(QP, Vec);
 PERMON_INTERN PetscErrorCode QPSetWorkVector(QP qp, Vec xwork);

@@ -56,6 +56,7 @@ PERMON_EXTERN PetscErrorCode QPCAddLagrangianGradient(QPC, Vec, Vec, char[], siz
 PERMON_EXTERN PetscErrorCode QPCComputeMultipliers(QPC, Vec, Vec);
 PERMON_EXTERN PetscErrorCode QPCMultipliersValid(QPC, PetscBool *);
 PERMON_EXTERN PetscErrorCode QPCScaleMultipliers(QPC, QPC, PetscScalar, PetscScalar);
+PERMON_EXTERN PetscErrorCode QPCSupportFunction(QPC, Vec, PetscReal *);
 
 /* BOX */
 PERMON_EXTERN PetscErrorCode QPCCreateBox(MPI_Comm comm, IS is, Vec lb, Vec ub, QPC *qpc);
@@ -67,4 +68,6 @@ PERMON_EXTERN PetscErrorCode QPCBoxGetMultipliers(QPC qpc, Vec *llb, Vec *lub);
 PERMON_EXTERN PetscErrorCode QPCCreateQuadratic(MPI_Comm comm, IS is, Vec r, QPC *qpc);
 PERMON_EXTERN PetscErrorCode QPCQuadraticSet(QPC qpc, Vec r);
 PERMON_EXTERN PetscErrorCode QPCQuadraticGet(QPC qpc, Vec *r);
+PERMON_EXTERN PetscErrorCode QPCQuadraticSetCenter(QPC, Vec);
+PERMON_EXTERN PetscErrorCode QPCQuadraticGetCenter(QPC, Vec *);
 PERMON_EXTERN PetscErrorCode QPCQuadraticGetMultipliers(QPC qpc, Vec *l);

@@ -30,6 +30,7 @@ struct _QPCOps {
   PetscErrorCode (*computemultipliers)(QPC, Vec, Vec);
   PetscErrorCode (*multipliersvalid)(QPC, PetscBool *);
   PetscErrorCode (*scalemultipliers)(QPC, QPC, PetscScalar, PetscScalar);
+  PetscErrorCode (*supportfunction)(QPC, Vec, PetscReal *);
 };
 
 struct _p_QPC {
